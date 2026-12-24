@@ -1,0 +1,85 @@
+name: Auto Clipper ($0 Pipeline)
+
+on:
+  schedule:
+    - cron: "0 */3 * * *" # Runs every 3 hours automatically
+  workflow_dispatch:
+    inputs:
+      video_url:
+        description: "Optional: Test a single YouTube video URL"
+        required: false
+        default: ""
+      dry_run:
+        description: "Detect viral moments only (no download/render)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  clip-and-render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Cache Whisper models
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: ${{ runner.os }}-whisper-${{ hashFiles('config.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-whisper-
+
+      - name: Run Auto-Clipper
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: |
+          ARGS=""
+          if [ -n "${{ github.event.inputs.video_url }}" ]; then
+            ARGS="$ARGS --video-url ${{ github.event.inputs.video_url }}"
+          fi
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          python -m src.main $ARGS
+
+      - name: Upload rendered Shorts as Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rendered-shorts-${{ github.run_number }}
+          path: output/*.mp4
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Save processed state
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet state/processed.json; then
+            git add state/processed.json
+            git commit -m "chore: update processed videos state [skip ci]"
+            git push
+          fi

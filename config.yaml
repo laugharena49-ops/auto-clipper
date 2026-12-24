@@ -1,0 +1,43 @@
+# Auto-Clipper Configuration ($0 Budget GitHub Actions Pipeline)
+
+# Add YouTube Channel IDs of India/Pakistan podcasts, gaming & creators who allow clipping.
+# Tip: To find a channel's ID, open their YouTube channel -> Share -> Copy channel ID (starts with UC...)
+channels:
+  - name: "Example Podcast / Creator"
+    channel_id: "UC_x5XG1OV2P6uZZ5FSM9Ttw" # Replace with your target channel IDs
+    category: "podcast" # podcast | gaming | general
+
+# Monitoring settings
+monitor:
+  max_videos_per_run: 1        # Keep at 1-2 to stay fast on free GitHub Actions
+  min_video_duration_sec: 180  # Skip YouTube Shorts / very short clips (< 3 min)
+  max_video_age_days: 7        # Only process videos published within last N days
+
+# Viral moment detection settings
+clipper:
+  clips_per_video: 2           # Top N viral moments per video
+  clip_duration_sec: 45        # Target Short duration (between 20 and 58 sec)
+  min_gap_between_clips_sec: 60
+  target_width: 1080
+  target_height: 1920
+  face_tracking: true          # Auto-center speaker face in 9:16 crop
+
+# Auto-captions settings (faster-whisper)
+captions:
+  enabled: true
+  model_size: "base"           # "tiny" or "base" is best for free CPU runners
+  language: null               # null = auto-detect (Hindi/Urdu/English), or set "hi" / "ur" / "en"
+  font_name: "Arial"
+  font_size: 16
+  max_words_per_line: 4
+
+# YouTube Upload settings (requires GitHub Secrets: YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN)
+upload:
+  enabled: false               # Set to true once you add YouTube OAuth secrets
+  privacy_status: "private"    # "private" | "unlisted" | "public" (unverified API apps force private)
+  default_tags:
+    - "Shorts"
+    - "Podcast"
+    - "Viral"
+    - "India"
+    - "Pakistan"

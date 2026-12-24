@@ -1,0 +1,240 @@
+"""Downloads viral segments, crops to 9:16 vertical, and burns in auto-captions."""
+
+from __future__ import annotations
+
+import logging
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import cv2
+
+logger = logging.getLogger(__name__)
+
+
+def _run_cmd(cmd: list[str], desc: str) -> None:
+    """Run a subprocess command and raise a clear error on failure."""
+    logger.debug("Running (%s): %s", desc, " ".join(cmd))
+    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise RuntimeError(f"{desc} failed (exit {result.returncode}): {result.stderr[-800:]}")
+
+
+def download_segment(video_url: str, start_sec: float, end_sec: float, out_path: Path) -> Path:
+    """Download only the target [start_sec, end_sec] range using yt-dlp."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    section = f"*{start_sec:.2f}-{end_sec:.2f}"
+    cmd = [
+        "yt-dlp",
+        "--no-playlist",
+        "--download-sections",
+        section,
+        "--force-keyframes-at-cuts",
+        "-f",
+        "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
+        "--merge-output-format",
+        "mp4",
+        "-o",
+        str(out_path),
+        video_url,
+    ]
+    _run_cmd(cmd, "yt-dlp segment download")
+    if not out_path.exists():
+        raise FileNotFoundError(f"Expected downloaded segment at {out_path}")
+    return out_path
+
+
+def detect_crop_x_center(video_path: Path) -> float:
+    """Sample frames to find the median face X-center (normalized 0.0-1.0); fallback 0.5."""
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        return 0.5
+
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    width = float(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+    if total_frames <= 0 or width <= 0:
+        cap.release()
+        return 0.5
+
+    cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+    face_cascade = cv2.CascadeClassifier(cascade_path)
+
+    sample_count = min(12, total_frames)
+    step = max(1, total_frames // sample_count)
+    x_centers: list[float] = []
+
+    for idx in range(0, total_frames, step):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            continue
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        faces = face_cascade.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=5, minSize=(40, 40))
+        if len(faces) > 0:
+            # Pick the largest detected face
+            fx, _, fw, _ = max(faces, key=lambda b: b[2] * b[3])
+            x_centers.append((fx + fw / 2.0) / width)
+
+    cap.release()
+    if not x_centers:
+        return 0.5
+
+    x_centers.sort()
+    return x_centers[len(x_centers) // 2]
+
+
+def _format_ass_time(seconds: float) -> str:
+    """Format seconds into ASS timestamp H:MM:SS.cc."""
+    cs = max(0, int(round(seconds * 100)))
+    h = cs // 360000
+    cs %= 360000
+    m = cs // 6000
+    cs %= 6000
+    s = cs // 100
+    c = cs % 100
+    return f"{h}:{m:02d}:{s:02d}.{c:02d}"
+
+
+def generate_ass_subtitles(
+    video_path: Path,
+    ass_path: Path,
+    model_size: str = "base",
+    language: str | None = None,
+    font_name: str = "Arial",
+    font_size: int = 16,
+    max_words_per_line: int = 4,
+) -> bool:
+    """Transcribe clip audio with faster-whisper and write styled .ass subtitles."""
+    from faster_whisper import WhisperModel
+
+    wav_path = ass_path.with_suffix(".wav")
+    _run_cmd(
+        ["ffmpeg", "-y", "-i", str(video_path), "-vn", "-ac", "1", "-ar", "16000", str(wav_path)],
+        "extract audio for whisper",
+    )
+
+    try:
+        model = WhisperModel(model_size, device="cpu", compute_type="int8")
+        segments, _ = model.transcribe(
+            str(wav_path),
+            language=language,
+            word_timestamps=True,
+            vad_filter=True,
+        )
+
+        dialogue_lines: list[str] = []
+        for seg in segments:
+            words = list(seg.words or [])
+            if not words:
+                text = (seg.text or "").strip()
+                if text:
+                    dialogue_lines.append(
+                        f"Dialogue: 0,{_format_ass_time(seg.start)},{_format_ass_time(seg.end)},Default,,0,0,0,,{text.upper()}"
+                    )
+                continue
+
+            for i in range(0, len(words), max_words_per_line):
+                chunk = words[i : i + max_words_per_line]
+                c_start = _format_ass_time(chunk[0].start)
+                c_end = _format_ass_time(chunk[-1].end)
+                text = " ".join(w.word.strip() for w in chunk if w.word.strip()).upper()
+                if text:
+                    dialogue_lines.append(f"Dialogue: 0,{c_start},{c_end},Default,,0,0,0,,{text}")
+
+        if not dialogue_lines:
+            return False
+
+        header = (
+            "[Script Info]\n"
+            "ScriptType: v4.00+\n"
+            "PlayResX: 1080\n"
+            "PlayResY: 1920\n\n"
+            "[V4+ Styles]\n"
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+            "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+            "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+            f"Style: Default,{font_name},{font_size * 4},&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,"
+            "-1,0,0,0,100,100,0,0,1,4,2,2,60,60,260,1\n\n"
+            "[Events]\n"
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        )
+        ass_path.write_text(header + "\n".join(dialogue_lines) + "\n", encoding="utf-8")
+        return True
+    finally:
+        if wav_path.exists():
+            wav_path.unlink(missing_ok=True)
+
+
+def _escape_ffmpeg_filter_path(path: Path) -> str:
+    """Escape path for FFmpeg libass filter (handles Windows drive colons and backslashes)."""
+    s = path.resolve().as_posix()
+    return s.replace(":", r"\:")
+
+
+def render_vertical_short(
+    raw_clip: Path,
+    output_path: Path,
+    clipper_cfg: dict[str, Any],
+    captions_cfg: dict[str, Any],
+    temp_dir: Path,
+) -> Path:
+    """Crop raw clip to 9:16, optionally burn captions, and encode final MP4."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    target_w = int(clipper_cfg.get("target_width", 1080))
+    target_h = int(clipper_cfg.get("target_height", 1920))
+
+    x_center = 0.5
+    if clipper_cfg.get("face_tracking", True):
+        x_center = detect_crop_x_center(raw_clip)
+        logger.info("Face-tracking crop X-center: %.2f", x_center)
+
+    # Crop to 9:16 from source height, centered around x_center, then scale to 1080x1920
+    crop_w_expr = "ih*9/16"
+    crop_x_expr = f"max(0,min(iw-{crop_w_expr},iw*{x_center:.4f}-({crop_w_expr})/2))"
+    vf_chain = [
+        f"crop={crop_w_expr}:ih:{crop_x_expr}:0",
+        f"scale={target_w}:{target_h}:flags=lanczos",
+    ]
+
+    ass_path = temp_dir / f"{output_path.stem}.ass"
+    if captions_cfg.get("enabled", True):
+        try:
+            has_subs = generate_ass_subtitles(
+                video_path=raw_clip,
+                ass_path=ass_path,
+                model_size=str(captions_cfg.get("model_size", "base")),
+                language=captions_cfg.get("language"),
+                font_name=str(captions_cfg.get("font_name", "Arial")),
+                font_size=int(captions_cfg.get("font_size", 16)),
+                max_words_per_line=int(captions_cfg.get("max_words_per_line", 4)),
+            )
+            if has_subs and ass_path.exists():
+                vf_chain.append(f"ass='{_escape_ffmpeg_filter_path(ass_path)}'")
+        except Exception as exc:
+            logger.warning("Caption generation failed, continuing without captions: %s", exc)
+
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(raw_clip),
+        "-vf",
+        ",".join(vf_chain),
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "23",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-movflags",
+        "+faststart",
+        str(output_path),
+    ]
+    _run_cmd(cmd, "ffmpeg vertical render")
+    return output_path

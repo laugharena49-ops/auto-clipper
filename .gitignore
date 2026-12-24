@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+output/
+temp/
+.env
+client_secret.json
+*.mp4
+*.mkv
+*.webm
+*.wav
+*.ass

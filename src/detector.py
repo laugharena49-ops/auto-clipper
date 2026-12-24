@@ -1,0 +1,136 @@
+"""Detects viral moments in YouTube videos using Most Replayed heatmap data."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import Any
+
+import yt_dlp
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ClipSegment:
+    start_sec: float
+    end_sec: float
+    score: float
+    reason: str
+
+
+@dataclass(frozen=True)
+class VideoMetadata:
+    video_id: str
+    title: str
+    duration_sec: float
+    is_live: bool
+    heatmap: list[dict[str, Any]]
+    chapters: list[dict[str, Any]]
+
+
+def fetch_video_metadata(video_url: str) -> VideoMetadata | None:
+    """Fetch video metadata (duration, live status, heatmap) without downloading."""
+    ydl_opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "extract_flat": False,
+    }
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(video_url, download=False)
+    except Exception as exc:
+        logger.warning("yt-dlp metadata extraction failed for %s: %s", video_url, exc)
+        return None
+
+    if not info:
+        return None
+
+    return VideoMetadata(
+        video_id=str(info.get("id", "")),
+        title=str(info.get("title", "Untitled")),
+        duration_sec=float(info.get("duration") or 0.0),
+        is_live=bool(info.get("is_live", False)),
+        heatmap=list(info.get("heatmap") or []),
+        chapters=list(info.get("chapters") or []),
+    )
+
+
+def _clamp_window(peak_time: float, clip_duration: float, total_duration: float) -> tuple[float, float]:
+    """Center a clip window slightly after the peak lead-in, clamped to video bounds."""
+    lead_in = clip_duration * 0.25
+    start = max(0.0, peak_time - lead_in)
+    end = start + clip_duration
+    if end > total_duration:
+        end = total_duration
+        start = max(0.0, end - clip_duration)
+    return round(start, 2), round(end, 2)
+
+
+def _overlaps_existing(start: float, end: float, selected: list[ClipSegment], min_gap: float) -> bool:
+    """Check whether a candidate window overlaps or is too close to already selected clips."""
+    for seg in selected:
+        if not (end + min_gap <= seg.start_sec or start - min_gap >= seg.end_sec):
+            return True
+    return False
+
+
+def detect_viral_segments(
+    meta: VideoMetadata,
+    clips_per_video: int = 2,
+    clip_duration_sec: int = 45,
+    min_gap_sec: int = 60,
+) -> list[ClipSegment]:
+    """Select top non-overlapping viral moments from heatmap, chapters, or fallback."""
+    if meta.duration_sec <= clip_duration_sec:
+        return [ClipSegment(0.0, meta.duration_sec, 1.0, "full_short_video")]
+
+    selected: list[ClipSegment] = []
+
+    # 1. Primary: YouTube "Most Replayed" heatmap peaks
+    if meta.heatmap:
+        # Sort heatmap buckets by replay intensity descending, skip first 15s intro
+        ranked = sorted(
+            (b for b in meta.heatmap if float(b.get("start_time", 0)) >= 15.0),
+            key=lambda b: float(b.get("value", 0.0)),
+            reverse=True,
+        )
+        for bucket in ranked:
+            if len(selected) >= clips_per_video:
+                break
+            b_start = float(bucket.get("start_time", 0.0))
+            b_end = float(bucket.get("end_time", b_start))
+            peak_center = (b_start + b_end) / 2.0
+            start, end = _clamp_window(peak_center, float(clip_duration_sec), meta.duration_sec)
+            if not _overlaps_existing(start, end, selected, float(min_gap_sec)):
+                selected.append(
+                    ClipSegment(
+                        start_sec=start,
+                        end_sec=end,
+                        score=round(float(bucket.get("value", 0.0)), 3),
+                        reason="youtube_heatmap_peak",
+                    )
+                )
+
+    # 2. Fallback: Chapters (common in podcasts) or evenly spaced highlights
+    if len(selected) < clips_per_video and meta.chapters:
+        for ch in meta.chapters[1:]:  # Skip intro chapter
+            if len(selected) >= clips_per_video:
+                break
+            ch_start = float(ch.get("start_time", 0.0))
+            start, end = _clamp_window(ch_start + 10.0, float(clip_duration_sec), meta.duration_sec)
+            if not _overlaps_existing(start, end, selected, float(min_gap_sec)):
+                selected.append(ClipSegment(start, end, 0.5, "chapter_highlight"))
+
+    if len(selected) < clips_per_video:
+        for frac in (0.20, 0.50, 0.75):
+            if len(selected) >= clips_per_video:
+                break
+            anchor = meta.duration_sec * frac
+            start, end = _clamp_window(anchor, float(clip_duration_sec), meta.duration_sec)
+            if not _overlaps_existing(start, end, selected, float(min_gap_sec)):
+                selected.append(ClipSegment(start, end, 0.3, "fallback_midpoint"))
+
+    selected.sort(key=lambda s: s.start_sec)
+    return selected
