@@ -7,8 +7,6 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-import cv2
-
 logger = logging.getLogger(__name__)
 
 
@@ -46,6 +44,8 @@ def download_segment(video_url: str, start_sec: float, end_sec: float, out_path:
 
 def detect_crop_x_center(video_path: Path) -> float:
     """Sample frames to find the median face X-center (normalized 0.0-1.0); fallback 0.5."""
+    import cv2
+
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         return 0.5

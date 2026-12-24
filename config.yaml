@@ -54,7 +54,7 @@ monitor:
 
 # Viral moment detection settings
 clipper:
-  clips_per_video: 2           # Top N viral moments per video
+  clips_per_video: 1           # 1 top viral clip per run x 5 runs/day = 3-5 Shorts/day (safe for YT API quota)
   clip_duration_sec: 45        # Target Short duration (between 20 and 58 sec)
   min_gap_between_clips_sec: 60
   target_width: 1080

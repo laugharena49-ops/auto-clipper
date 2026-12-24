@@ -2,7 +2,7 @@ name: Auto Clipper ($0 Pipeline)
 
 on:
   schedule:
-    - cron: "0 */3 * * *" # Runs every 3 hours automatically
+    - cron: "0 2,7,12,17,21 * * *" # 5 runs/day (24/7) -> 3-5 Shorts/day within free YouTube API quota
   workflow_dispatch:
     inputs:
       video_url:

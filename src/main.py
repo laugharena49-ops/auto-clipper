@@ -56,6 +56,36 @@ def _slugify(text: str, max_len: int = 40) -> str:
     return (cleaned or "clip")[:max_len]
 
 
+def build_short_metadata(
+    meta_title: str,
+    video: CandidateVideo,
+    clip_idx: int,
+    total_clips: int,
+    default_tags: list[str],
+) -> tuple[str, str, list[str]]:
+    """Build a catchy Shorts title, reference-rich description with disclaimer, and tags."""
+    clean_title = re.sub(r"\s+", " ", meta_title).strip()
+    suffix = f" (Part {clip_idx})" if total_clips > 1 else ""
+    base_title = f"{clean_title[:65].rstrip()}{suffix} | {video.channel_name}"
+
+    cat_tag = "#Gaming" if video.category == "gaming" else "#Podcast"
+    hashtags = f"#PodCutDesi #Shorts {cat_tag} #Viral #India #Pakistan"
+
+    description = (
+        f"{clean_title}\n\n"
+        f"🎥 Original Creator: {video.channel_name}\n"
+        f"🔗 Watch Full Video: {video.url}\n\n"
+        f"📌 Disclaimer & Credits:\n"
+        f"This clip is edited for entertainment, highlights, and commentary purposes under Fair Use. "
+        f"All rights and full credit belong to the original creator ({video.channel_name}). "
+        f"If you are the copyright owner and want this clip removed, please contact us and we will remove it immediately.\n\n"
+        f"{hashtags}"
+    )
+
+    tags = list(dict.fromkeys([*default_tags, video.channel_name, video.category, "PodCutDesi"]))
+    return base_title, description, tags
+
+
 def process_video(
     video: CandidateVideo,
     cfg: dict[str, Any],
@@ -90,8 +120,13 @@ def process_video(
 
     logger.info("Selected %d viral segment(s) for '%s': %s", len(segments), meta.title, segments)
     if dry_run:
+        sample_title, sample_desc, _ = build_short_metadata(
+            meta.title, video, 1, len(segments), list(upload_cfg.get("default_tags", ["Shorts", "Viral"]))
+        )
         return {
             "status": "dry_run",
+            "sample_title": sample_title,
+            "sample_description": sample_desc,
             "segments": [s.__dict__ for s in segments],
         }
 
@@ -110,16 +145,13 @@ def process_video(
         rendered_files.append(out_path.name)
 
         if upload_cfg.get("enabled", False) and not skip_upload:
-            tags = list(upload_cfg.get("default_tags", ["Shorts", "Viral"]))
-            desc = (
-                f"{meta.title}\n\n"
-                f"Source: {video.channel_name}\n"
-                f"Original: {video.url}\n"
-                "#Shorts"
+            default_tags = list(upload_cfg.get("default_tags", ["Shorts", "Viral"]))
+            title, desc, tags = build_short_metadata(
+                meta.title, video, idx, len(segments), default_tags
             )
             yt_id = upload_short(
                 video_path=out_path,
-                title=f"{meta.title} (Part {idx})",
+                title=title,
                 description=desc,
                 tags=tags,
                 privacy_status=str(upload_cfg.get("privacy_status", "private")),
