@@ -37,6 +37,7 @@ def fetch_video_metadata(video_url: str) -> VideoMetadata | None:
         "no_warnings": True,
         "skip_download": True,
         "extract_flat": False,
+        "ignore_no_formats_error": True,
     }
     cookies_file = os.environ.get("YT_COOKIES_FILE", "").strip()
     if cookies_file and os.path.exists(cookies_file):

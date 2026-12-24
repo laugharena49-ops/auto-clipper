@@ -205,16 +205,21 @@ def main() -> int:
         )
 
     max_videos = args.max_videos or int(cfg.get("monitor", {}).get("max_videos_per_run", 1))
-    targets = candidates[:max_videos]
-    logger.info("Found %d candidate(s); processing %d in this run.", len(candidates), len(targets))
+    logger.info("Found %d candidate(s); target=%d processed video(s) in this run.", len(candidates), max_videos)
 
+    processed_count = 0
     try:
-        for video in targets:
+        for video in candidates:
+            if processed_count >= max_videos:
+                break
             result = process_video(video, cfg, dry_run=args.dry_run, skip_upload=args.skip_upload)
+            status = result.get("status")
             # Do not mark active live streams or failed metadata lookups as permanently processed
-            if not args.dry_run and result.get("status") not in {"skipped_live", "metadata_failed"}:
+            if not args.dry_run and status not in {"skipped_live", "metadata_failed"}:
                 state["processed_videos"][video.video_id] = result
                 save_state(args.state, state)
+            if status in {"processed", "dry_run"}:
+                processed_count += 1
     finally:
         if TEMP_DIR.exists():
             shutil.rmtree(TEMP_DIR, ignore_errors=True)
