@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -32,10 +33,11 @@ def download_segment(video_url: str, start_sec: float, end_sec: float, out_path:
         "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
         "--merge-output-format",
         "mp4",
-        "-o",
-        str(out_path),
-        video_url,
     ]
+    cookies_file = os.environ.get("YT_COOKIES_FILE", "").strip()
+    if cookies_file and Path(cookies_file).exists():
+        cmd.extend(["--cookies", cookies_file])
+    cmd.extend(["-o", str(out_path), video_url])
     _run_cmd(cmd, "yt-dlp segment download")
     if not out_path.exists():
         raise FileNotFoundError(f"Expected downloaded segment at {out_path}")

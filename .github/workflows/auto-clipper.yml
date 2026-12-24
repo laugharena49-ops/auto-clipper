@@ -56,7 +56,13 @@ jobs:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_COOKIES: ${{ secrets.YT_COOKIES }}
         run: |
+          if [ -n "$YT_COOKIES" ]; then
+            mkdir -p temp
+            printf "%s\n" "$YT_COOKIES" > temp/yt_cookies.txt
+            export YT_COOKIES_FILE="temp/yt_cookies.txt"
+          fi
           ARGS=""
           if [ -n "${{ github.event.inputs.video_url }}" ]; then
             ARGS="$ARGS --video-url ${{ github.event.inputs.video_url }}"

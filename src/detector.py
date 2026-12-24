@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 from typing import Any
 
@@ -31,12 +32,15 @@ class VideoMetadata:
 
 def fetch_video_metadata(video_url: str) -> VideoMetadata | None:
     """Fetch video metadata (duration, live status, heatmap) without downloading."""
-    ydl_opts = {
+    ydl_opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
         "skip_download": True,
         "extract_flat": False,
     }
+    cookies_file = os.environ.get("YT_COOKIES_FILE", "").strip()
+    if cookies_file and os.path.exists(cookies_file):
+        ydl_opts["cookiefile"] = cookies_file
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(video_url, download=False)
