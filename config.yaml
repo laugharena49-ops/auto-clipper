@@ -25,6 +25,9 @@ channels:
   - name: "Xyaa"
     channel_id: "UCqQfK7YxUCmIWu4hl_Qv74g"
     category: "podcast"
+  - name: "Indian Gaming Podcast"
+    channel_id: "UCQr7JshMmtrfb2pZ4FK4pVQ"
+    category: "podcast"
 
   # Pakistan Gamers & Creators
   - name: "Ducky Bhai"
@@ -35,6 +38,12 @@ channels:
     category: "gaming"
   - name: "Pakistani The Gamer"
     channel_id: "UC0pfnolmvZxTwX7BDIrKS6w"
+    category: "gaming"
+  - name: "PAK GAMER"
+    channel_id: "UCD45USPRZ39qGMETgURrF4g"
+    category: "gaming"
+  - name: "Mr Pakistani Gaming"
+    channel_id: "UCUhEnE8bC7m4JkKTkmzC7SA"
     category: "gaming"
 
 # Monitoring settings
