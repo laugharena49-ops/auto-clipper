@@ -33,7 +33,7 @@ captions:
 
 # YouTube Upload settings (requires GitHub Secrets: YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN)
 upload:
-  enabled: false               # Set to true once you add YouTube OAuth secrets
+  enabled: true                # Enabled: uploads to YouTube using GitHub Secrets
   privacy_status: "private"    # "private" | "unlisted" | "public" (unverified API apps force private)
   default_tags:
     - "Shorts"
