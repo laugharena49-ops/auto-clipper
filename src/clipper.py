@@ -26,11 +26,13 @@ def download_segment(video_url: str, start_sec: float, end_sec: float, out_path:
     cmd = [
         "yt-dlp",
         "--no-playlist",
+        "--remote-components",
+        "ejs:github",
         "--download-sections",
         section,
         "--force-keyframes-at-cuts",
         "-f",
-        "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
+        "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*+ba/b",
         "--merge-output-format",
         "mp4",
     ]

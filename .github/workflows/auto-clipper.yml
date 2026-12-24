@@ -33,6 +33,11 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
+      - name: Set up Deno (JS runtime for yt-dlp)
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
       - name: Install FFmpeg
         run: |
           sudo apt-get update -qq
