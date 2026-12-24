@@ -3,9 +3,39 @@
 # Add YouTube Channel IDs of India/Pakistan podcasts, gaming & creators who allow clipping.
 # Tip: To find a channel's ID, open their YouTube channel -> Share -> Copy channel ID (starts with UC...)
 channels:
-  - name: "Example Podcast / Creator"
-    channel_id: "UC_x5XG1OV2P6uZZ5FSM9Ttw" # Replace with your target channel IDs
-    category: "podcast" # podcast | gaming | general
+  # India Gamers & Podcasters
+  - name: "MortaL"
+    channel_id: "UC7Q7pl0z0MrdayvmAnchlJQ"
+    category: "gaming"
+  - name: "Dynamo Gaming"
+    channel_id: "UCqNH56x9g4QYVpzmWTzqVYg"
+    category: "gaming"
+  - name: "JONATHAN GAMING"
+    channel_id: "UCNoiWmvkDUL0q-6ECxNFH0Q"
+    category: "gaming"
+  - name: "8bit Thug"
+    channel_id: "UCV01cEjT9EGakHXILA_uZOQ"
+    category: "gaming"
+  - name: "Payal Gaming"
+    channel_id: "UCwA3yPBSbZpwse6Q0aA2LPg"
+    category: "gaming"
+  - name: "Techno Gamerz"
+    channel_id: "UCX8pnu3DYUnx8qy8V_c6oHg"
+    category: "gaming"
+  - name: "Xyaa"
+    channel_id: "UCqQfK7YxUCmIWu4hl_Qv74g"
+    category: "podcast"
+
+  # Pakistan Gamers & Creators
+  - name: "Ducky Bhai"
+    channel_id: "UC_c-RTowPbIlzMkIa_O7s6Q"
+    category: "gaming"
+  - name: "Star Anonymous"
+    channel_id: "UCueAzFc4gCEJfAjQy1kcN3g"
+    category: "gaming"
+  - name: "Pakistani The Gamer"
+    channel_id: "UC0pfnolmvZxTwX7BDIrKS6w"
+    category: "gaming"
 
 # Monitoring settings
 monitor:
