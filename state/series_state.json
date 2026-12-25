@@ -1,17 +1,3 @@
 {
-  "processed_videos": {
-    "169ZzvPxvvM": {
-      "status": "in_progress",
-      "title": "MY FIRST DAY IN VICE CITY | GTA 6 GAMEPLAY #1",
-      "next_part_index": 1,
-      "total_parts": 128,
-      "rendered_files": [
-        "169ZzvPxvvM_part1_MY_FIRST_DAY_IN_VICE_CITY_GTA_6_GAMEPLAY.mp4"
-      ],
-      "uploaded_ids": [
-        "bphlaRhy0fU"
-      ],
-      "processed_at": "2026-12-25T11:16:31.033158+00:00"
-    }
-  }
+  "processed_videos": {}
 }
