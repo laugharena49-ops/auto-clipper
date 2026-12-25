@@ -113,3 +113,45 @@ def find_new_videos(
 
     all_candidates.sort(key=lambda v: v.published_at, reverse=True)
     return all_candidates
+
+
+def fetch_playlist_videos(
+    playlist_url: str,
+    creator: str,
+    category: str = "gaming",
+    processed_ids: set[str] | None = None,
+    order: str = "oldest_first",
+) -> list[CandidateVideo]:
+    """Fetch episode videos from a YouTube playlist for sequential series clipping."""
+    import yt_dlp
+
+    ydl_opts = {"quiet": True, "no_warnings": True, "extract_flat": True, "skip_download": True}
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(playlist_url, download=False)
+    except Exception as exc:
+        logger.warning("Failed to fetch playlist %s: %s", playlist_url, exc)
+        return []
+
+    entries = list((info or {}).get("entries") or [])
+    if order == "oldest_first":
+        entries.reverse()
+
+    skip_ids = processed_ids or set()
+    videos: list[CandidateVideo] = []
+    for entry in entries:
+        vid_id = str(entry.get("id") or "").strip()
+        if not vid_id or vid_id in skip_ids:
+            continue
+        videos.append(
+            CandidateVideo(
+                video_id=vid_id,
+                url=f"https://www.youtube.com/watch?v={vid_id}",
+                title=str(entry.get("title") or "Episode").strip(),
+                channel_name=creator,
+                channel_id="playlist",
+                category=category,
+                published_at=datetime.now(timezone.utc),
+            )
+        )
+    return videos

@@ -83,8 +83,14 @@ upload:
     - "India"
     - "Pakistan"
 
-# Sequential Full-Episode Series Queue (used by series-clipper.yml with --sequential)
-# Add full episode URLs here (Episode 1, Episode 2...) to auto-clip Part 1, Part 2, Part 3... in order
+# Sequential Full-Episode Series Playlists (used by series-clipper.yml with --sequential)
+series_playlists:
+  - url: "https://www.youtube.com/playlist?list=PLOcz-0pE0fk0"
+    creator: "Techno Gamerz"
+    category: "gaming"
+    order: "oldest_first" # Starts from GTA 6 #1 -> #2 -> #3 ... and picks up new episodes automatically
+
+# Optional single-video series queue
 series_queue: []
   # - url: "https://www.youtube.com/watch?v=VIDEO_ID_1"
   #   creator: "Techno Gamerz"

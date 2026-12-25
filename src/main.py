@@ -19,7 +19,7 @@ from src.detector import (
     detect_viral_segments,
     fetch_video_metadata,
 )
-from src.monitor import CandidateVideo, find_new_videos
+from src.monitor import CandidateVideo, fetch_playlist_videos, find_new_videos
 from src.uploader import upload_short
 
 logging.basicConfig(
@@ -245,8 +245,21 @@ def main() -> int:
                 published_at=datetime.now(timezone.utc),
             )
         ]
-    elif args.sequential and cfg.get("series_queue"):
+    elif args.sequential and (cfg.get("series_playlists") or cfg.get("series_queue")):
         candidates = []
+        for pl in cfg.get("series_playlists", []):
+            pl_url = str(pl.get("url", "")).strip()
+            if not pl_url:
+                continue
+            candidates.extend(
+                fetch_playlist_videos(
+                    playlist_url=pl_url,
+                    creator=str(pl.get("creator", "Creator")),
+                    category=str(pl.get("category", "gaming")),
+                    processed_ids=completed_ids,
+                    order=str(pl.get("order", "oldest_first")),
+                )
+            )
         for item in cfg.get("series_queue", []):
             u = str(item.get("url", "")).strip()
             m = re.search(r"(?:v=|youtu\.be/|shorts/)([A-Za-z0-9_-]{11})", u)
