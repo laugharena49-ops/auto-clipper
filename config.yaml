@@ -66,8 +66,8 @@ clipper:
 # Auto-captions settings (faster-whisper)
 captions:
   enabled: true
-  model_size: "base"           # "tiny" or "base" is best for free CPU runners
-  language: null               # null = auto-detect (Hindi/Urdu/English), or set "hi" / "ur" / "en"
+  model_size: "small"          # "small" is much more accurate for Hindi/Urdu/English than "base"
+  language: null               # null = auto-detect, or set "hi" / "ur" / "en"
   font_name: "Arial"
   font_size: 16
   max_words_per_line: 4

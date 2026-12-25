@@ -132,6 +132,9 @@ def generate_ass_subtitles(
             language=language,
             word_timestamps=True,
             vad_filter=True,
+            condition_on_previous_text=False,
+            no_speech_threshold=0.6,
+            initial_prompt="Hindi, Urdu, English gaming and podcast commentary.",
         )
 
         dialogue_lines: list[str] = []
@@ -186,13 +189,58 @@ def _escape_ffmpeg_filter_path(path: Path) -> str:
 def _facecam_crop_expr(corner: str) -> str:
     """Return FFmpeg crop filter for the streamer's facecam corner."""
     positions = {
-        "bottom_left": "0:ih*0.68",
-        "bottom_right": "iw*0.74:ih*0.68",
+        "bottom_left": "0:ih*0.70",
+        "bottom_right": "iw*0.76:ih*0.70",
         "top_left": "0:0",
-        "top_right": "iw*0.74:0",
+        "top_right": "iw*0.76:0",
     }
-    pos = positions.get(corner, "0:ih*0.68")
-    return f"crop=iw*0.26:ih*0.32:{pos}"
+    pos = positions.get(corner, "0:ih*0.70")
+    return f"crop=iw*0.24:ih*0.30:{pos}"
+
+
+def detect_gaming_facecam_corner(video_path: Path) -> str | None:
+    """Detect whether a facecam exists in bottom_left or bottom_right; return None if none found."""
+    try:
+        import cv2
+    except Exception:
+        return None
+
+    if not hasattr(cv2, "CascadeClassifier") or not hasattr(cv2, "data"):
+        return None
+
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        return None
+
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+    w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+    if total_frames <= 0 or h <= 0 or w <= 0:
+        cap.release()
+        return None
+
+    face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    sample_count = min(8, total_frames)
+    step = max(1, total_frames // sample_count)
+
+    counts = {"bottom_left": 0, "bottom_right": 0}
+    for idx in range(0, total_frames, step):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            continue
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        y0 = int(h * 0.65)
+        bl_roi = gray[y0:h, 0 : int(w * 0.30)]
+        br_roi = gray[y0:h, int(w * 0.70) : w]
+        if len(face_cascade.detectMultiScale(bl_roi, 1.15, 4, minSize=(30, 30))) > 0:
+            counts["bottom_left"] += 1
+        if len(face_cascade.detectMultiScale(br_roi, 1.15, 4, minSize=(30, 30))) > 0:
+            counts["bottom_right"] += 1
+
+    cap.release()
+    best_corner, hits = max(counts.items(), key=lambda kv: kv[1])
+    return best_corner if hits >= 2 else None
 
 
 def render_vertical_short(
@@ -225,23 +273,39 @@ def render_vertical_short(
             logger.warning("Caption generation failed, continuing without captions: %s", exc)
 
     use_gaming_split = category == "gaming" and clipper_cfg.get("gaming_layout", "split") == "split"
+    detected_corner = detect_gaming_facecam_corner(raw_clip) if use_gaming_split else None
 
-    if use_gaming_split:
+    if use_gaming_split and detected_corner:
         top_h = int(target_h * 0.64)  # 1228 px gameplay
         bot_h = target_h - top_h       # 692 px facecam
-        corner = str(clipper_cfg.get("facecam_corner", "bottom_left"))
-        cam_crop = _facecam_crop_expr(corner)
+        cam_crop = _facecam_crop_expr(detected_corner)
+        logger.info("Using split gaming layout with detected facecam at %s", detected_corner)
 
         filter_steps = [
-            f"[0:v]split=2[vtop][vbot]",
+            "[0:v]split=2[vtop][vbot]",
             f"[vtop]crop='ih*{target_w}/{top_h}':ih:'(iw-ih*{target_w}/{top_h})/2':0,scale={target_w}:{top_h}:flags=lanczos[top]",
             f"[vbot]{cam_crop},scale={target_w}:{bot_h}:force_original_aspect_ratio=increase:flags=lanczos,crop={target_w}:{bot_h}[bot]",
-            f"[top][bot]vstack=inputs=2[stacked]",
+            "[top][bot]vstack=inputs=2[stacked]",
         ]
         if has_subs and ass_path.exists():
             filter_steps.append(f"[stacked]ass='{_escape_ffmpeg_filter_path(ass_path)}'[vout]")
         else:
             filter_steps.append("[stacked]null[vout]")
+
+        vf_args = ["-filter_complex", ";".join(filter_steps), "-map", "[vout]", "-map", "0:a?"]
+    elif category == "gaming":
+        # No corner facecam detected (e.g. full-screen intro or sponsor overlay) -> crisp 16:9 + blurred 9:16 background
+        logger.info("No corner facecam detected; using 16:9 + blurred background gaming layout.")
+        filter_steps = [
+            "[0:v]split=2[vbg][vfg]",
+            f"[vbg]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},boxblur=25:5[bg]",
+            f"[vfg]scale={target_w}:-2:flags=lanczos[fg]",
+            "[bg][fg]overlay=(W-w)/2:(H-h)/2[comp]",
+        ]
+        if has_subs and ass_path.exists():
+            filter_steps.append(f"[comp]ass='{_escape_ffmpeg_filter_path(ass_path)}'[vout]")
+        else:
+            filter_steps.append("[comp]null[vout]")
 
         vf_args = ["-filter_complex", ";".join(filter_steps), "-map", "[vout]", "-map", "0:a?"]
     else:
@@ -286,4 +350,6 @@ def render_vertical_short(
         str(output_path),
     ]
     _run_cmd(cmd, "ffmpeg vertical render")
+    if not output_path.exists() or output_path.stat().st_size < 10_000:
+        raise RuntimeError(f"FFmpeg produced an empty or corrupt output file: {output_path}")
     return output_path
