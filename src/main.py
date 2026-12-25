@@ -212,7 +212,11 @@ def main() -> int:
         for video in candidates:
             if processed_count >= max_videos:
                 break
-            result = process_video(video, cfg, dry_run=args.dry_run, skip_upload=args.skip_upload)
+            try:
+                result = process_video(video, cfg, dry_run=args.dry_run, skip_upload=args.skip_upload)
+            except Exception as exc:
+                logger.warning("Failed to process %s (%s), trying next candidate: %s", video.video_id, video.url, exc)
+                continue
             status = result.get("status")
             # Do not mark active live streams or failed metadata lookups as permanently processed
             if not args.dry_run and status not in {"skipped_live", "metadata_failed"}:

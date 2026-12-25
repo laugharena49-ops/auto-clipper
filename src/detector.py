@@ -53,11 +53,14 @@ def fetch_video_metadata(video_url: str) -> VideoMetadata | None:
     if not info:
         return None
 
+    live_status = str(info.get("live_status") or "")
+    is_live = bool(info.get("is_live", False)) or live_status in {"is_live", "is_upcoming"}
+
     return VideoMetadata(
         video_id=str(info.get("id", "")),
         title=str(info.get("title", "Untitled")),
         duration_sec=float(info.get("duration") or 0.0),
-        is_live=bool(info.get("is_live", False)),
+        is_live=is_live,
         heatmap=list(info.get("heatmap") or []),
         chapters=list(info.get("chapters") or []),
     )
