@@ -2,9 +2,11 @@ name: Daily 4 AM Batch (5 Scheduled Shorts)
 
 on:
   schedule:
-    # 23:00 UTC = 4:00 AM PKT (4:30 AM IST)
-    # Renders 3 viral clips + 2 GTA 6 parts and schedules them for 6, 7, 8, 9, 10 PM PKT
-    - cron: "0 23 * * *"
+    # Off-minute crons avoid GitHub's :00 congestion:
+    # 17 23 * * * = 4:17 AM PKT (primary)
+    # 17 01 * * * = 6:17 AM PKT (automatic backup if 4:17 AM was skipped; skips if already ran today)
+    - cron: "17 23 * * *"
+    - cron: "17 1 * * *"
   workflow_dispatch:
     inputs:
       dry_run:

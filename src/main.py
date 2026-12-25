@@ -299,10 +299,15 @@ def main() -> int:
     cfg = load_config(args.config)
 
     if args.daily_batch:
+        pkt_today = datetime.now(timezone(timedelta(hours=5))).strftime("%Y-%m-%d")
+        viral_state = load_state(DEFAULT_STATE)
+        if not args.dry_run and viral_state.get("last_daily_batch_date") == pkt_today:
+            logger.info("Daily batch already completed for %s PKT; skipping duplicate backup run.", pkt_today)
+            return 0
+
         slots = compute_pkt_evening_slots((18, 19, 20, 21, 22))
         logger.info("Running 4 AM Daily Batch: 3 viral clips + 2 GTA 6 parts; slots=%s", slots)
         try:
-            viral_state = load_state(DEFAULT_STATE)
             viral_completed = {
                 vid
                 for vid, info in viral_state["processed_videos"].items()
@@ -373,6 +378,10 @@ def main() -> int:
                     skip_upload=args.skip_upload,
                     publish_slots=[slots[3 + idx]],
                 )
+            if not args.dry_run:
+                latest_state = load_state(DEFAULT_STATE)
+                latest_state["last_daily_batch_date"] = pkt_today
+                save_state(DEFAULT_STATE, latest_state)
         finally:
             if TEMP_DIR.exists():
                 shutil.rmtree(TEMP_DIR, ignore_errors=True)
