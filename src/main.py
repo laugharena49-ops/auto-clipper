@@ -295,6 +295,55 @@ def _run_queue(
     return processed_count
 
 
+def _send_run_notification(
+    cfg: dict[str, Any],
+    uploaded_log: list[str],
+    failure_reasons: list[str],
+    dry_run: bool = False,
+) -> None:
+    """Send ntfy summary or cookie/failure alert after any run."""
+    notif_cfg = cfg.get("notifications", {})
+    if dry_run or not notif_cfg.get("enabled", False):
+        return
+
+    topic = str(notif_cfg.get("ntfy_topic", ""))
+    joined_errors = " ".join(failure_reasons).lower()
+    cookies_expired = (
+        "sign in" in joined_errors
+        or "cookies" in joined_errors
+        or "0s/metadata_failed" in joined_errors
+    )
+
+    if not uploaded_log and cookies_expired:
+        send_ntfy(
+            topic,
+            "PodCutDesi: YT_COOKIES Expired!",
+            "YouTube cookies expire/age-gate ho gayi hain. Fresh cookies.txt export karke GitHub Secret YT_COOKIES update karein.",
+            priority="high",
+            tags="warning,rotating_light",
+        )
+    elif uploaded_log:
+        body = "\n".join(uploaded_log)
+        if cookies_expired:
+            body += "\n\nNote: Kuch videos par YT_COOKIES age-gate/expiry warning aayi."
+        send_ntfy(
+            topic,
+            f"PodCutDesi: {len(uploaded_log)} Short(s) Uploaded!",
+            body,
+            priority="default",
+            tags="white_check_mark,clapper",
+        )
+    else:
+        reason_text = "\n".join(failure_reasons[:3]) if failure_reasons else "Koi nayi eligible video nahi mili."
+        send_ntfy(
+            topic,
+            "PodCutDesi: 0 Videos Uploaded",
+            reason_text,
+            priority="low",
+            tags="information_source",
+        )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Zero-budget Auto-Clipper pipeline")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
@@ -399,34 +448,7 @@ def main() -> int:
                 latest_state["last_daily_batch_date"] = pkt_today
                 save_state(DEFAULT_STATE, latest_state)
 
-            notif_cfg = cfg.get("notifications", {})
-            if notif_cfg.get("enabled", False) and not args.dry_run:
-                topic = str(notif_cfg.get("ntfy_topic", ""))
-                joined_errors = " ".join(failure_reasons).lower()
-                cookies_expired = (
-                    "sign in" in joined_errors
-                    or "cookies" in joined_errors
-                    or "0s/metadata_failed" in joined_errors
-                )
-                if not uploaded_log and cookies_expired:
-                    send_ntfy(
-                        topic,
-                        "PodCutDesi: YT_COOKIES Expired!",
-                        "YouTube cookies expire/age-gate ho gayi hain. Fresh cookies.txt export karke GitHub Secret YT_COOKIES update karein.",
-                        priority="high",
-                        tags="warning,rotating_light",
-                    )
-                elif uploaded_log:
-                    body = "\n".join(uploaded_log)
-                    if cookies_expired:
-                        body += "\n\nNote: Kuch videos par YT_COOKIES age-gate/expiry warning aayi."
-                    send_ntfy(
-                        topic,
-                        f"PodCutDesi: {len(uploaded_log)} Shorts Scheduled!",
-                        body,
-                        priority="default",
-                        tags="white_check_mark,clapper",
-                    )
+            _send_run_notification(cfg, uploaded_log, failure_reasons, dry_run=args.dry_run)
         finally:
             if TEMP_DIR.exists():
                 shutil.rmtree(TEMP_DIR, ignore_errors=True)
@@ -506,35 +528,22 @@ def main() -> int:
     max_videos = args.max_videos or int(cfg.get("monitor", {}).get("max_videos_per_run", 1))
     logger.info("Found %d candidate(s); target=%d processed video(s) in this run.", len(candidates), max_videos)
 
-    processed_count = 0
+    uploaded_log: list[str] = []
+    failure_reasons: list[str] = []
     try:
-        for video in candidates:
-            if processed_count >= max_videos:
-                break
-            existing_state = processed_map.get(video.video_id)
-            norm_title = _slugify(video.title, max_len=80).lower()
-            if not existing_state and norm_title in completed_titles:
-                logger.info("Skipping duplicate title already processed: %s (%s)", video.title, video.video_id)
-                continue
-            try:
-                result = process_video(
-                    video,
-                    cfg,
-                    existing_state=existing_state,
-                    dry_run=args.dry_run,
-                    skip_upload=args.skip_upload,
-                    sequential=args.sequential,
-                )
-            except Exception as exc:
-                logger.warning("Failed to process %s (%s), trying next candidate: %s", video.video_id, video.url, exc)
-                continue
-            status = result.get("status")
-            # Do not mark active live streams or failed metadata lookups as permanently processed
-            if not args.dry_run and status not in {"skipped_live", "metadata_failed"}:
-                state["processed_videos"][video.video_id] = result
-                save_state(args.state, state)
-            if status in {"processed", "in_progress", "dry_run"}:
-                processed_count += 1
+        _run_queue(
+            candidates,
+            cfg,
+            args.state,
+            target_count=max_videos,
+            sequential=args.sequential,
+            dry_run=args.dry_run,
+            skip_upload=args.skip_upload,
+            publish_slots=[args.publish_at] if args.publish_at else None,
+            uploaded_log=uploaded_log,
+            failure_reasons=failure_reasons,
+        )
+        _send_run_notification(cfg, uploaded_log, failure_reasons, dry_run=args.dry_run)
     finally:
         if TEMP_DIR.exists():
             shutil.rmtree(TEMP_DIR, ignore_errors=True)
