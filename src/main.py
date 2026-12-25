@@ -141,7 +141,14 @@ def process_video(
         out_path = OUTPUT_DIR / f"{base_name}.mp4"
 
         download_segment(video.url, seg.start_sec, seg.end_sec, raw_path)
-        render_vertical_short(raw_path, out_path, clipper_cfg, captions_cfg, TEMP_DIR)
+        render_vertical_short(
+            raw_path,
+            out_path,
+            clipper_cfg,
+            captions_cfg,
+            TEMP_DIR,
+            category=video.category,
+        )
         rendered_files.append(out_path.name)
 
         if upload_cfg.get("enabled", False) and not skip_upload:

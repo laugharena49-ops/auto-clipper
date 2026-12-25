@@ -183,35 +183,33 @@ def _escape_ffmpeg_filter_path(path: Path) -> str:
     return s.replace(":", r"\:")
 
 
+def _facecam_crop_expr(corner: str) -> str:
+    """Return FFmpeg crop filter for the streamer's facecam corner."""
+    positions = {
+        "bottom_left": "0:ih*0.68",
+        "bottom_right": "iw*0.74:ih*0.68",
+        "top_left": "0:0",
+        "top_right": "iw*0.74:0",
+    }
+    pos = positions.get(corner, "0:ih*0.68")
+    return f"crop=iw*0.26:ih*0.32:{pos}"
+
+
 def render_vertical_short(
     raw_clip: Path,
     output_path: Path,
     clipper_cfg: dict[str, Any],
     captions_cfg: dict[str, Any],
     temp_dir: Path,
+    category: str = "general",
 ) -> Path:
-    """Crop raw clip to 9:16, optionally burn captions, and encode final MP4."""
+    """Crop raw clip to 9:16 (split top-gameplay/bottom-facecam for gaming), burn captions, and encode."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     target_w = int(clipper_cfg.get("target_width", 1080))
     target_h = int(clipper_cfg.get("target_height", 1920))
 
-    x_center = 0.5
-    if clipper_cfg.get("face_tracking", True):
-        try:
-            x_center = detect_crop_x_center(raw_clip)
-            logger.info("Face-tracking crop X-center: %.2f", x_center)
-        except Exception as exc:
-            logger.warning("Face-tracking failed, falling back to center crop: %s", exc)
-
-    # Crop to 9:16 from source height, centered around x_center, then scale to 1080x1920
-    crop_w_expr = "ih*9/16"
-    crop_x_expr = f"'max(0,min(iw-{crop_w_expr},iw*{x_center:.4f}-({crop_w_expr})/2))'"
-    vf_chain = [
-        f"crop={crop_w_expr}:ih:{crop_x_expr}:0",
-        f"scale={target_w}:{target_h}:flags=lanczos",
-    ]
-
     ass_path = temp_dir / f"{output_path.stem}.ass"
+    has_subs = False
     if captions_cfg.get("enabled", True):
         try:
             has_subs = generate_ass_subtitles(
@@ -223,18 +221,54 @@ def render_vertical_short(
                 font_size=int(captions_cfg.get("font_size", 16)),
                 max_words_per_line=int(captions_cfg.get("max_words_per_line", 4)),
             )
-            if has_subs and ass_path.exists():
-                vf_chain.append(f"ass='{_escape_ffmpeg_filter_path(ass_path)}'")
         except Exception as exc:
             logger.warning("Caption generation failed, continuing without captions: %s", exc)
+
+    use_gaming_split = category == "gaming" and clipper_cfg.get("gaming_layout", "split") == "split"
+
+    if use_gaming_split:
+        top_h = int(target_h * 0.64)  # 1228 px gameplay
+        bot_h = target_h - top_h       # 692 px facecam
+        corner = str(clipper_cfg.get("facecam_corner", "bottom_left"))
+        cam_crop = _facecam_crop_expr(corner)
+
+        filter_steps = [
+            f"[0:v]split=2[vtop][vbot]",
+            f"[vtop]crop='ih*{target_w}/{top_h}':ih:'(iw-ih*{target_w}/{top_h})/2':0,scale={target_w}:{top_h}:flags=lanczos[top]",
+            f"[vbot]{cam_crop},scale={target_w}:{bot_h}:force_original_aspect_ratio=increase:flags=lanczos,crop={target_w}:{bot_h}[bot]",
+            f"[top][bot]vstack=inputs=2[stacked]",
+        ]
+        if has_subs and ass_path.exists():
+            filter_steps.append(f"[stacked]ass='{_escape_ffmpeg_filter_path(ass_path)}'[vout]")
+        else:
+            filter_steps.append("[stacked]null[vout]")
+
+        vf_args = ["-filter_complex", ";".join(filter_steps), "-map", "[vout]", "-map", "0:a?"]
+    else:
+        x_center = 0.5
+        if clipper_cfg.get("face_tracking", True):
+            try:
+                x_center = detect_crop_x_center(raw_clip)
+                logger.info("Face-tracking crop X-center: %.2f", x_center)
+            except Exception as exc:
+                logger.warning("Face-tracking failed, falling back to center crop: %s", exc)
+
+        crop_w_expr = "ih*9/16"
+        crop_x_expr = f"'max(0,min(iw-{crop_w_expr},iw*{x_center:.4f}-({crop_w_expr})/2))'"
+        vf_chain = [
+            f"crop={crop_w_expr}:ih:{crop_x_expr}:0",
+            f"scale={target_w}:{target_h}:flags=lanczos",
+        ]
+        if has_subs and ass_path.exists():
+            vf_chain.append(f"ass='{_escape_ffmpeg_filter_path(ass_path)}'")
+        vf_args = ["-vf", ",".join(vf_chain)]
 
     cmd = [
         "ffmpeg",
         "-y",
         "-i",
         str(raw_clip),
-        "-vf",
-        ",".join(vf_chain),
+        *vf_args,
         "-c:v",
         "libx264",
         "-preset",

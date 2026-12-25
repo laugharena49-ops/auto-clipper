@@ -60,6 +60,8 @@ clipper:
   target_width: 1080
   target_height: 1920
   face_tracking: true          # Auto-center speaker face in 9:16 crop
+  gaming_layout: "split"       # "split" (top gameplay + bottom facecam) | "center"
+  facecam_corner: "bottom_left" # bottom_left | bottom_right | top_left | top_right
 
 # Auto-captions settings (faster-whisper)
 captions:
