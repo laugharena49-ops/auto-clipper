@@ -166,7 +166,7 @@ def generate_ass_subtitles(
             "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
             "Alignment, MarginL, MarginR, MarginV, Encoding\n"
             f"Style: Default,{font_name},{font_size * 4},&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,"
-            "-1,0,0,0,100,100,0,0,1,4,2,2,60,60,260,1\n\n"
+            "-1,0,0,0,100,100,0,0,1,4,2,2,60,60,650,1\n\n"
             "[Events]\n"
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
         )
