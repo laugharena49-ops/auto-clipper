@@ -89,10 +89,11 @@ def build_short_metadata(
 def process_video(
     video: CandidateVideo,
     cfg: dict[str, Any],
+    existing_state: dict[str, Any] | None = None,
     dry_run: bool = False,
     skip_upload: bool = False,
 ) -> dict[str, Any]:
-    """Detect viral clips, render 9:16 Shorts, and optionally upload."""
+    """Detect viral clips and render/upload the next pending Part (for multi-part series)."""
     monitor_cfg = cfg.get("monitor", {})
     clipper_cfg = cfg.get("clipper", {})
     captions_cfg = cfg.get("captions", {})
@@ -111,64 +112,85 @@ def process_video(
         logger.info("Skipping short video (%.0fs < %.0fs): %s", meta.duration_sec, min_dur, meta.title)
         return {"status": "skipped_too_short", "duration_sec": meta.duration_sec}
 
+    # Short videos (< 15 min) get 1 clip; longer videos get up to clips_per_video parts
+    max_parts = int(clipper_cfg.get("clips_per_video", 3)) if meta.duration_sec >= 900 else 1
     segments = detect_viral_segments(
         meta,
-        clips_per_video=int(clipper_cfg.get("clips_per_video", 2)),
-        clip_duration_sec=int(clipper_cfg.get("clip_duration_sec", 45)),
+        clips_per_video=max_parts,
+        clip_duration_sec=int(clipper_cfg.get("clip_duration_sec", 58)),
         min_gap_sec=int(clipper_cfg.get("min_gap_between_clips_sec", 60)),
     )
 
-    logger.info("Selected %d viral segment(s) for '%s': %s", len(segments), meta.title, segments)
+    total_parts = len(segments)
+    next_idx = int((existing_state or {}).get("next_part_index", 0))
+    if next_idx >= total_parts:
+        return {"status": "processed", "title": meta.title, "next_part_index": total_parts, "total_parts": total_parts}
+
+    seg = segments[next_idx]
+    part_num = next_idx + 1
+    logger.info(
+        "Selected Part %d/%d for '%s': %s",
+        part_num,
+        total_parts,
+        meta.title,
+        seg,
+    )
+
     if dry_run:
         sample_title, sample_desc, _ = build_short_metadata(
-            meta.title, video, 1, len(segments), list(upload_cfg.get("default_tags", ["Shorts", "Viral"]))
+            meta.title, video, part_num, total_parts, list(upload_cfg.get("default_tags", ["Shorts", "Viral"]))
         )
         return {
             "status": "dry_run",
+            "part": f"{part_num}/{total_parts}",
             "sample_title": sample_title,
             "sample_description": sample_desc,
-            "segments": [s.__dict__ for s in segments],
+            "segment": seg.__dict__,
         }
 
     TEMP_DIR.mkdir(parents=True, exist_ok=True)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    rendered_files: list[str] = []
-    uploaded_ids: list[str] = []
 
-    for idx, seg in enumerate(segments, start=1):
-        base_name = f"{video.video_id}_clip{idx}_{_slugify(meta.title)}"
-        raw_path = TEMP_DIR / f"{base_name}_raw.mp4"
-        out_path = OUTPUT_DIR / f"{base_name}.mp4"
+    base_name = f"{video.video_id}_part{part_num}_{_slugify(meta.title)}"
+    raw_path = TEMP_DIR / f"{base_name}_raw.mp4"
+    out_path = OUTPUT_DIR / f"{base_name}.mp4"
 
-        download_segment(video.url, seg.start_sec, seg.end_sec, raw_path)
-        render_vertical_short(
-            raw_path,
-            out_path,
-            clipper_cfg,
-            captions_cfg,
-            TEMP_DIR,
-            category=video.category,
+    download_segment(video.url, seg.start_sec, seg.end_sec, raw_path)
+    render_vertical_short(
+        raw_path,
+        out_path,
+        clipper_cfg,
+        captions_cfg,
+        TEMP_DIR,
+        category=video.category,
+    )
+
+    uploaded_ids = list((existing_state or {}).get("uploaded_ids", []))
+    rendered_files = list((existing_state or {}).get("rendered_files", []))
+    rendered_files.append(out_path.name)
+
+    if upload_cfg.get("enabled", False) and not skip_upload:
+        default_tags = list(upload_cfg.get("default_tags", ["Shorts", "Viral"]))
+        title, desc, tags = build_short_metadata(
+            meta.title, video, part_num, total_parts, default_tags
         )
-        rendered_files.append(out_path.name)
+        yt_id = upload_short(
+            video_path=out_path,
+            title=title,
+            description=desc,
+            tags=tags,
+            privacy_status=str(upload_cfg.get("privacy_status", "private")),
+        )
+        if yt_id:
+            uploaded_ids.append(yt_id)
 
-        if upload_cfg.get("enabled", False) and not skip_upload:
-            default_tags = list(upload_cfg.get("default_tags", ["Shorts", "Viral"]))
-            title, desc, tags = build_short_metadata(
-                meta.title, video, idx, len(segments), default_tags
-            )
-            yt_id = upload_short(
-                video_path=out_path,
-                title=title,
-                description=desc,
-                tags=tags,
-                privacy_status=str(upload_cfg.get("privacy_status", "private")),
-            )
-            if yt_id:
-                uploaded_ids.append(yt_id)
-
+    new_next_idx = part_num
+    final_status = "processed" if new_next_idx >= total_parts else "in_progress"
     return {
-        "status": "processed",
+        "status": final_status,
         "title": meta.title,
+        "next_part_index": new_next_idx,
+        "total_parts": total_parts,
         "rendered_files": rendered_files,
         "uploaded_ids": uploaded_ids,
         "processed_at": datetime.now(timezone.utc).isoformat(),
@@ -187,7 +209,12 @@ def main() -> int:
 
     cfg = load_config(args.config)
     state = load_state(args.state)
-    processed_ids = set(state["processed_videos"].keys())
+    processed_map = state["processed_videos"]
+    completed_ids = {
+        vid
+        for vid, info in processed_map.items()
+        if isinstance(info, dict) and info.get("status") != "in_progress"
+    }
 
     if args.video_url:
         vid_match = re.search(r"(?:v=|youtu\.be/|shorts/)([A-Za-z0-9_-]{11})", args.video_url)
@@ -207,9 +234,14 @@ def main() -> int:
         monitor_cfg = cfg.get("monitor", {})
         candidates = find_new_videos(
             channels=cfg.get("channels", []),
-            processed_ids=processed_ids,
+            processed_ids=completed_ids,
             max_age_days=int(monitor_cfg.get("max_video_age_days", 7)),
         )
+
+    # Prioritize continuing an in-progress multi-part series before starting a brand-new video
+    candidates.sort(
+        key=lambda v: (0 if (processed_map.get(v.video_id) or {}).get("status") == "in_progress" else 1)
+    )
 
     max_videos = args.max_videos or int(cfg.get("monitor", {}).get("max_videos_per_run", 1))
     logger.info("Found %d candidate(s); target=%d processed video(s) in this run.", len(candidates), max_videos)
@@ -219,8 +251,15 @@ def main() -> int:
         for video in candidates:
             if processed_count >= max_videos:
                 break
+            existing_state = processed_map.get(video.video_id)
             try:
-                result = process_video(video, cfg, dry_run=args.dry_run, skip_upload=args.skip_upload)
+                result = process_video(
+                    video,
+                    cfg,
+                    existing_state=existing_state,
+                    dry_run=args.dry_run,
+                    skip_upload=args.skip_upload,
+                )
             except Exception as exc:
                 logger.warning("Failed to process %s (%s), trying next candidate: %s", video.video_id, video.url, exc)
                 continue
@@ -229,7 +268,7 @@ def main() -> int:
             if not args.dry_run and status not in {"skipped_live", "metadata_failed"}:
                 state["processed_videos"][video.video_id] = result
                 save_state(args.state, state)
-            if status in {"processed", "dry_run"}:
+            if status in {"processed", "in_progress", "dry_run"}:
                 processed_count += 1
     finally:
         if TEMP_DIR.exists():
