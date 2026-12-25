@@ -75,14 +75,6 @@ jobs:
           fi
           python -m src.main $ARGS
 
-      - name: Upload rendered Part as Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: series-part-${{ github.run_number }}
-          path: output/*.mp4
-          if-no-files-found: ignore
-          retention-days: 14
-
       - name: Save series progress state
         run: |
           git config user.name "github-actions[bot]"
