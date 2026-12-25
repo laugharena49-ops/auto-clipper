@@ -20,6 +20,7 @@ from src.detector import (
     fetch_video_metadata,
 )
 from src.monitor import CandidateVideo, fetch_playlist_videos, find_new_videos
+from src.notifier import send_ntfy
 from src.uploader import upload_short
 
 logging.basicConfig(
@@ -234,6 +235,8 @@ def _run_queue(
     dry_run: bool = False,
     skip_upload: bool = False,
     publish_slots: list[str] | None = None,
+    uploaded_log: list[str] | None = None,
+    failure_reasons: list[str] | None = None,
 ) -> int:
     """Process up to target_count videos/parts and persist state after each."""
     state = load_state(state_path)
@@ -271,14 +274,23 @@ def _run_queue(
             )
         except Exception as exc:
             logger.warning("Failed to process %s (%s), trying next candidate: %s", video.video_id, video.url, exc)
+            if failure_reasons is not None:
+                failure_reasons.append(str(exc)[:200])
             continue
 
         status = result.get("status")
+        if status == "metadata_failed" and failure_reasons is not None:
+            failure_reasons.append(f"0s/metadata_failed: {video.title}")
         if not dry_run and status not in {"skipped_live", "metadata_failed"}:
             state["processed_videos"][video.video_id] = result
             save_state(state_path, state)
         if status in {"processed", "in_progress", "dry_run"}:
             processed_count += 1
+            if uploaded_log is not None:
+                yt_ids = result.get("uploaded_ids") or []
+                yt_link = f"https://youtube.com/shorts/{yt_ids[-1]}" if yt_ids else "Rendered (no upload)"
+                slot_str = slot or "Private/Immediate"
+                uploaded_log.append(f"• {video.channel_name}: {result.get('title', video.title)[:45]} | {slot_str} | {yt_link}")
 
     return processed_count
 
@@ -307,6 +319,8 @@ def main() -> int:
 
         slots = compute_pkt_evening_slots((18, 19, 20, 21, 22))
         logger.info("Running 4 AM Daily Batch: 3 viral clips + 2 GTA 6 parts; slots=%s", slots)
+        uploaded_log: list[str] = []
+        failure_reasons: list[str] = []
         try:
             viral_completed = {
                 vid
@@ -331,6 +345,8 @@ def main() -> int:
                 dry_run=args.dry_run,
                 skip_upload=args.skip_upload,
                 publish_slots=slots[:3],
+                uploaded_log=uploaded_log,
+                failure_reasons=failure_reasons,
             )
 
             series_state_path = ROOT_DIR / "state" / "series_state.json"
@@ -356,9 +372,7 @@ def main() -> int:
             series_candidates.sort(
                 key=lambda v: (0 if (series_state["processed_videos"].get(v.video_id) or {}).get("status") == "in_progress" else 1)
             )
-            # Run 2 sequential parts from the active episode (loop twice so Part 1 and Part 2 both render)
             for idx in range(2):
-                # Re-filter completed in case Part N finished the episode
                 cur_state = load_state(series_state_path)["processed_videos"]
                 active = [
                     v
@@ -377,11 +391,42 @@ def main() -> int:
                     dry_run=args.dry_run,
                     skip_upload=args.skip_upload,
                     publish_slots=[slots[3 + idx]],
+                    uploaded_log=uploaded_log,
+                    failure_reasons=failure_reasons,
                 )
-            if not args.dry_run:
+            if not args.dry_run and uploaded_log:
                 latest_state = load_state(DEFAULT_STATE)
                 latest_state["last_daily_batch_date"] = pkt_today
                 save_state(DEFAULT_STATE, latest_state)
+
+            notif_cfg = cfg.get("notifications", {})
+            if notif_cfg.get("enabled", False) and not args.dry_run:
+                topic = str(notif_cfg.get("ntfy_topic", ""))
+                joined_errors = " ".join(failure_reasons).lower()
+                cookies_expired = (
+                    "sign in" in joined_errors
+                    or "cookies" in joined_errors
+                    or "0s/metadata_failed" in joined_errors
+                )
+                if not uploaded_log and cookies_expired:
+                    send_ntfy(
+                        topic,
+                        "PodCutDesi: YT_COOKIES Expired!",
+                        "YouTube cookies expire/age-gate ho gayi hain. Fresh cookies.txt export karke GitHub Secret YT_COOKIES update karein.",
+                        priority="high",
+                        tags="warning,rotating_light",
+                    )
+                elif uploaded_log:
+                    body = "\n".join(uploaded_log)
+                    if cookies_expired:
+                        body += "\n\nNote: Kuch videos par YT_COOKIES age-gate/expiry warning aayi."
+                    send_ntfy(
+                        topic,
+                        f"PodCutDesi: {len(uploaded_log)} Shorts Scheduled!",
+                        body,
+                        priority="default",
+                        tags="white_check_mark,clapper",
+                    )
         finally:
             if TEMP_DIR.exists():
                 shutil.rmtree(TEMP_DIR, ignore_errors=True)

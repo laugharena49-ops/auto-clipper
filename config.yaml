@@ -92,6 +92,11 @@ series_playlists:
 
 # Optional single-video series queue
 series_queue: []
+
+# Free Phone Push Notifications via ntfy.sh (install ntfy app & subscribe to this topic)
+notifications:
+  enabled: true
+  ntfy_topic: "podcutdesi-clipper-49"
   # - url: "https://www.youtube.com/watch?v=VIDEO_ID_1"
   #   creator: "Techno Gamerz"
   #   category: "gaming"
