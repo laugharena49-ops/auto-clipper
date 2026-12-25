@@ -205,7 +205,7 @@ def render_vertical_short(
 
     # Crop to 9:16 from source height, centered around x_center, then scale to 1080x1920
     crop_w_expr = "ih*9/16"
-    crop_x_expr = f"max(0,min(iw-{crop_w_expr},iw*{x_center:.4f}-({crop_w_expr})/2))"
+    crop_x_expr = f"'max(0,min(iw-{crop_w_expr},iw*{x_center:.4f}-({crop_w_expr})/2))'"
     vf_chain = [
         f"crop={crop_w_expr}:ih:{crop_x_expr}:0",
         f"scale={target_w}:{target_h}:flags=lanczos",
