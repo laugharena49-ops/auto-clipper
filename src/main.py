@@ -14,7 +14,11 @@ from typing import Any
 import yaml
 
 from src.clipper import download_segment, render_vertical_short
-from src.detector import detect_viral_segments, fetch_video_metadata
+from src.detector import (
+    detect_sequential_segments,
+    detect_viral_segments,
+    fetch_video_metadata,
+)
 from src.monitor import CandidateVideo, find_new_videos
 from src.uploader import upload_short
 
@@ -92,8 +96,9 @@ def process_video(
     existing_state: dict[str, Any] | None = None,
     dry_run: bool = False,
     skip_upload: bool = False,
+    sequential: bool = False,
 ) -> dict[str, Any]:
-    """Detect viral clips and render/upload the next pending Part (for multi-part series)."""
+    """Detect viral clips (or sequential full-episode parts) and render/upload the next pending Part."""
     monitor_cfg = cfg.get("monitor", {})
     clipper_cfg = cfg.get("clipper", {})
     captions_cfg = cfg.get("captions", {})
@@ -112,14 +117,18 @@ def process_video(
         logger.info("Skipping short video (%.0fs < %.0fs): %s", meta.duration_sec, min_dur, meta.title)
         return {"status": "skipped_too_short", "duration_sec": meta.duration_sec}
 
-    # Short videos (< 15 min) get 1 clip; longer videos get up to clips_per_video parts
-    max_parts = int(clipper_cfg.get("clips_per_video", 3)) if meta.duration_sec >= 900 else 1
-    segments = detect_viral_segments(
-        meta,
-        clips_per_video=max_parts,
-        clip_duration_sec=int(clipper_cfg.get("clip_duration_sec", 58)),
-        min_gap_sec=int(clipper_cfg.get("min_gap_between_clips_sec", 60)),
-    )
+    clip_len = int(clipper_cfg.get("clip_duration_sec", 58))
+    if sequential:
+        segments = detect_sequential_segments(meta.duration_sec, clip_duration_sec=clip_len)
+    else:
+        # Short videos (< 15 min) get 1 clip; longer videos get up to clips_per_video parts
+        max_parts = int(clipper_cfg.get("clips_per_video", 3)) if meta.duration_sec >= 900 else 1
+        segments = detect_viral_segments(
+            meta,
+            clips_per_video=max_parts,
+            clip_duration_sec=clip_len,
+            min_gap_sec=int(clipper_cfg.get("min_gap_between_clips_sec", 60)),
+        )
 
     total_parts = len(segments)
     next_idx = int((existing_state or {}).get("next_part_index", 0))
@@ -205,6 +214,7 @@ def main() -> int:
     parser.add_argument("--skip-upload", action="store_true", help="Render clips locally without YouTube upload")
     parser.add_argument("--max-videos", type=int, default=None, help="Override monitor.max_videos_per_run")
     parser.add_argument("--video-url", type=str, default=None, help="Process a single specific YouTube URL")
+    parser.add_argument("--sequential", action="store_true", help="Clip entire video sequentially in 58s parts")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
@@ -224,12 +234,30 @@ def main() -> int:
                 video_id=vid_id,
                 url=args.video_url,
                 title="Manual Video",
-                channel_name="Manual",
+                channel_name="Creator",
                 channel_id="manual",
-                category="general",
+                category="gaming" if args.sequential else "general",
                 published_at=datetime.now(timezone.utc),
             )
         ]
+    elif args.sequential and cfg.get("series_queue"):
+        candidates = []
+        for item in cfg.get("series_queue", []):
+            u = str(item.get("url", "")).strip()
+            m = re.search(r"(?:v=|youtu\.be/|shorts/)([A-Za-z0-9_-]{11})", u)
+            if not u or not m or m.group(1) in completed_ids:
+                continue
+            candidates.append(
+                CandidateVideo(
+                    video_id=m.group(1),
+                    url=u,
+                    title=str(item.get("title", "Episode")),
+                    channel_name=str(item.get("creator", "Creator")),
+                    channel_id="series",
+                    category=str(item.get("category", "gaming")),
+                    published_at=datetime.now(timezone.utc),
+                )
+            )
     else:
         monitor_cfg = cfg.get("monitor", {})
         candidates = find_new_videos(
@@ -259,6 +287,7 @@ def main() -> int:
                     existing_state=existing_state,
                     dry_run=args.dry_run,
                     skip_upload=args.skip_upload,
+                    sequential=args.sequential,
                 )
             except Exception as exc:
                 logger.warning("Failed to process %s (%s), trying next candidate: %s", video.video_id, video.url, exc)

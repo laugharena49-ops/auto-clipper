@@ -143,3 +143,23 @@ def detect_viral_segments(
 
     selected.sort(key=lambda s: s.start_sec)
     return selected
+
+
+def detect_sequential_segments(
+    total_duration_sec: float,
+    clip_duration_sec: int = 58,
+) -> list[ClipSegment]:
+    """Split an entire video sequentially into ~58s parts from start to finish."""
+    if total_duration_sec <= 0:
+        return []
+    step = float(max(10, clip_duration_sec))
+    segments: list[ClipSegment] = []
+    start = 0.0
+    while start < total_duration_sec:
+        end = min(total_duration_sec, start + step)
+        # Skip tiny trailing fragments (< 8s)
+        if end - start < 8.0 and segments:
+            break
+        segments.append(ClipSegment(round(start, 2), round(end, 2), 1.0, "sequential_series"))
+        start += step
+    return segments

@@ -1,0 +1,97 @@
+name: Series Clipper (Full Episode Part-by-Part)
+
+on:
+  schedule:
+    # Runs 2 times/day at peak PKT/IST evening & night hours for ongoing Episode series
+    - cron: "30 13,16 * * *"
+  workflow_dispatch:
+    inputs:
+      video_url:
+        description: "YouTube Episode URL (clips next sequential 58s Part: Part 1, 2, 3...)"
+        required: false
+        default: ""
+      dry_run:
+        description: "Preview next Part without downloading/uploading"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  series-clip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Set up Deno (JS runtime for yt-dlp)
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Cache Whisper models
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: ${{ runner.os }}-whisper-${{ hashFiles('config.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-whisper-
+
+      - name: Run Sequential Series Clipper
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_COOKIES: ${{ secrets.YT_COOKIES }}
+        run: |
+          if [ -n "$YT_COOKIES" ]; then
+            mkdir -p temp
+            printf "%s\n" "$YT_COOKIES" > temp/yt_cookies.txt
+            export YT_COOKIES_FILE="temp/yt_cookies.txt"
+          fi
+          ARGS="--sequential --state state/series_state.json"
+          if [ -n "${{ github.event.inputs.video_url }}" ]; then
+            ARGS="$ARGS --video-url ${{ github.event.inputs.video_url }}"
+          fi
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          python -m src.main $ARGS
+
+      - name: Upload rendered Part as Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: series-part-${{ github.run_number }}
+          path: output/*.mp4
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Save series progress state
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet state/series_state.json; then
+            git add state/series_state.json
+            git commit -m "chore: update series progress state [skip ci]"
+            git push
+          fi

@@ -82,3 +82,10 @@ upload:
     - "Viral"
     - "India"
     - "Pakistan"
+
+# Sequential Full-Episode Series Queue (used by series-clipper.yml with --sequential)
+# Add full episode URLs here (Episode 1, Episode 2...) to auto-clip Part 1, Part 2, Part 3... in order
+series_queue: []
+  # - url: "https://www.youtube.com/watch?v=VIDEO_ID_1"
+  #   creator: "Techno Gamerz"
+  #   category: "gaming"
