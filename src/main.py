@@ -225,6 +225,11 @@ def main() -> int:
         for vid, info in processed_map.items()
         if isinstance(info, dict) and info.get("status") != "in_progress"
     }
+    completed_titles = {
+        _slugify(str(info.get("title", "")), max_len=80).lower()
+        for info in processed_map.values()
+        if isinstance(info, dict) and info.get("status") == "processed" and info.get("title")
+    }
 
     if args.video_url:
         vid_match = re.search(r"(?:v=|youtu\.be/|shorts/)([A-Za-z0-9_-]{11})", args.video_url)
@@ -280,6 +285,10 @@ def main() -> int:
             if processed_count >= max_videos:
                 break
             existing_state = processed_map.get(video.video_id)
+            norm_title = _slugify(video.title, max_len=80).lower()
+            if not existing_state and norm_title in completed_titles:
+                logger.info("Skipping duplicate title already processed: %s (%s)", video.title, video.video_id)
+                continue
             try:
                 result = process_video(
                     video,

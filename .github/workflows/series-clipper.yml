@@ -93,5 +93,6 @@ jobs:
           if ! git diff --quiet state/series_state.json; then
             git add state/series_state.json
             git commit -m "chore: update series progress state [skip ci]"
+            git pull --rebase origin main
             git push
           fi

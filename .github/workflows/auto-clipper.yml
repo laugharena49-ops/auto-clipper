@@ -98,5 +98,6 @@ jobs:
           if ! git diff --quiet state/processed.json; then
             git add state/processed.json
             git commit -m "chore: update processed videos state [skip ci]"
+            git pull --rebase origin main
             git push
           fi
