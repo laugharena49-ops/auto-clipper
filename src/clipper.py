@@ -48,7 +48,15 @@ def download_segment(video_url: str, start_sec: float, end_sec: float, out_path:
 
 def detect_crop_x_center(video_path: Path) -> float:
     """Sample frames to find the median face X-center (normalized 0.0-1.0); fallback 0.5."""
-    import cv2
+    try:
+        import cv2
+    except Exception as exc:
+        logger.warning("OpenCV unavailable, using center crop: %s", exc)
+        return 0.5
+
+    if not hasattr(cv2, "CascadeClassifier") or not hasattr(cv2, "data"):
+        logger.warning("OpenCV CascadeClassifier unavailable, using center crop.")
+        return 0.5
 
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
@@ -189,8 +197,11 @@ def render_vertical_short(
 
     x_center = 0.5
     if clipper_cfg.get("face_tracking", True):
-        x_center = detect_crop_x_center(raw_clip)
-        logger.info("Face-tracking crop X-center: %.2f", x_center)
+        try:
+            x_center = detect_crop_x_center(raw_clip)
+            logger.info("Face-tracking crop X-center: %.2f", x_center)
+        except Exception as exc:
+            logger.warning("Face-tracking failed, falling back to center crop: %s", exc)
 
     # Crop to 9:16 from source height, centered around x_center, then scale to 1080x1920
     crop_w_expr = "ih*9/16"
