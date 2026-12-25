@@ -113,6 +113,10 @@ def process_video(
         logger.info("Skipping active live stream: %s (%s)", meta.title, video.video_id)
         return {"status": "skipped_live"}
 
+    if meta.duration_sec <= 0:
+        logger.warning("Metadata returned 0s duration (likely age-gate/cookies issue): %s", meta.title)
+        return {"status": "metadata_failed"}
+
     min_dur = float(monitor_cfg.get("min_video_duration_sec", 180))
     if meta.duration_sec < min_dur:
         logger.info("Skipping short video (%.0fs < %.0fs): %s", meta.duration_sec, min_dur, meta.title)
