@@ -31,6 +31,7 @@ def upload_short(
     description: str,
     tags: list[str],
     privacy_status: str = "private",
+    publish_at: str | None = None,
 ) -> str | None:
     """Upload an MP4 file to YouTube and return the uploaded video ID, or None if skipped."""
     if not has_youtube_credentials():
@@ -53,6 +54,13 @@ def upload_short(
     if "#shorts" not in safe_title.lower():
         safe_title = f"{safe_title} #Shorts"[:100]
 
+    status_body: dict[str, object] = {
+        "privacyStatus": "private" if publish_at else privacy_status,
+        "selfDeclaredMadeForKids": False,
+    }
+    if publish_at:
+        status_body["publishAt"] = publish_at
+
     body = {
         "snippet": {
             "title": safe_title,
@@ -60,19 +68,32 @@ def upload_short(
             "tags": tags[:15],
             "categoryId": "24",  # Entertainment
         },
-        "status": {
-            "privacyStatus": privacy_status,
-            "selfDeclaredMadeForKids": False,
-        },
+        "status": status_body,
     }
 
-    media = MediaFileUpload(str(video_path), chunksize=-1, resumable=True, mimetype="video/mp4")
-    request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
+    def _do_upload(upload_body: dict[str, object]) -> str | None:
+        media = MediaFileUpload(str(video_path), chunksize=-1, resumable=True, mimetype="video/mp4")
+        request = youtube.videos().insert(part="snippet,status", body=upload_body, media_body=media)
+        response = None
+        while response is None:
+            _, response = request.next_chunk()
+        return response.get("id")
 
-    response = None
-    while response is None:
-        _, response = request.next_chunk()
+    try:
+        video_id = _do_upload(body)
+    except Exception as exc:
+        if publish_at:
+            logger.warning("Scheduled publishAt (%s) rejected by YouTube API (%s); retrying as private.", publish_at, exc)
+            body["status"] = {"privacyStatus": "private", "selfDeclaredMadeForKids": False}
+            video_id = _do_upload(body)
+        else:
+            raise
 
-    video_id = response.get("id")
-    logger.info("Uploaded %s -> https://youtube.com/shorts/%s (%s)", video_path.name, video_id, privacy_status)
+    logger.info(
+        "Uploaded %s -> https://youtube.com/shorts/%s (%s%s)",
+        video_path.name,
+        video_id,
+        body["status"]["privacyStatus"],
+        f", scheduled {publish_at}" if publish_at and "publishAt" in body["status"] else "",
+    )
     return video_id

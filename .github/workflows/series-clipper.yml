@@ -1,9 +1,6 @@
 name: Series Clipper (Full Episode Part-by-Part)
 
 on:
-  schedule:
-    # Runs 2 times/day at peak PKT/IST evening & night hours for ongoing Episode series
-    - cron: "30 13,16 * * *"
   workflow_dispatch:
     inputs:
       video_url:

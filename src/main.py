@@ -7,7 +7,7 @@ import json
 import logging
 import re
 import shutil
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -97,6 +97,7 @@ def process_video(
     dry_run: bool = False,
     skip_upload: bool = False,
     sequential: bool = False,
+    publish_at: str | None = None,
 ) -> dict[str, Any]:
     """Detect viral clips (or sequential full-episode parts) and render/upload the next pending Part."""
     monitor_cfg = cfg.get("monitor", {})
@@ -189,6 +190,7 @@ def process_video(
             description=desc,
             tags=tags,
             privacy_status=str(upload_cfg.get("privacy_status", "private")),
+            publish_at=publish_at,
         )
         if yt_id:
             uploaded_ids.append(yt_id)
@@ -206,6 +208,77 @@ def process_video(
     }
 
 
+def compute_pkt_evening_slots(hours_pkt: tuple[int, ...] = (18, 19, 20, 21, 22)) -> list[str]:
+    """Return ISO-8601 UTC publishAt timestamps for 6 PM - 10 PM PKT (UTC+5)."""
+    pkt_tz = timezone(timedelta(hours=5))
+    now_pkt = datetime.now(pkt_tz)
+    slots: list[str] = []
+    for hr in hours_pkt:
+        target = now_pkt.replace(hour=hr, minute=0, second=0, microsecond=0)
+        if target <= now_pkt + timedelta(minutes=15):
+            target = target + timedelta(days=1)
+        slots.append(target.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    return slots
+
+
+def _run_queue(
+    candidates: list[CandidateVideo],
+    cfg: dict[str, Any],
+    state_path: Path,
+    target_count: int,
+    sequential: bool = False,
+    dry_run: bool = False,
+    skip_upload: bool = False,
+    publish_slots: list[str] | None = None,
+) -> int:
+    """Process up to target_count videos/parts and persist state after each."""
+    state = load_state(state_path)
+    processed_map = state["processed_videos"]
+    completed_titles = {
+        _slugify(str(info.get("title", "")), max_len=80).lower()
+        for info in processed_map.values()
+        if isinstance(info, dict) and info.get("status") == "processed" and info.get("title")
+    }
+
+    processed_count = 0
+    for video in candidates:
+        if processed_count >= target_count:
+            break
+        existing_state = processed_map.get(video.video_id)
+        norm_title = _slugify(video.title, max_len=80).lower()
+        if not existing_state and norm_title in completed_titles:
+            logger.info("Skipping duplicate title already processed: %s (%s)", video.title, video.video_id)
+            continue
+
+        slot = (
+            publish_slots[processed_count]
+            if publish_slots and processed_count < len(publish_slots)
+            else None
+        )
+        try:
+            result = process_video(
+                video,
+                cfg,
+                existing_state=existing_state,
+                dry_run=dry_run,
+                skip_upload=skip_upload,
+                sequential=sequential,
+                publish_at=slot,
+            )
+        except Exception as exc:
+            logger.warning("Failed to process %s (%s), trying next candidate: %s", video.video_id, video.url, exc)
+            continue
+
+        status = result.get("status")
+        if not dry_run and status not in {"skipped_live", "metadata_failed"}:
+            state["processed_videos"][video.video_id] = result
+            save_state(state_path, state)
+        if status in {"processed", "in_progress", "dry_run"}:
+            processed_count += 1
+
+    return processed_count
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Zero-budget Auto-Clipper pipeline")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
@@ -215,9 +288,92 @@ def main() -> int:
     parser.add_argument("--max-videos", type=int, default=None, help="Override monitor.max_videos_per_run")
     parser.add_argument("--video-url", type=str, default=None, help="Process a single specific YouTube URL")
     parser.add_argument("--sequential", action="store_true", help="Clip entire video sequentially in 58s parts")
+    parser.add_argument("--publish-at", type=str, default=None, help="ISO UTC publishAt time for scheduled Shorts")
+    parser.add_argument("--daily-batch", action="store_true", help="Run 4 AM batch: 3 viral clips + 2 GTA 6 parts scheduled 6-10 PM PKT")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
+
+    if args.daily_batch:
+        slots = compute_pkt_evening_slots((18, 19, 20, 21, 22))
+        logger.info("Running 4 AM Daily Batch: 3 viral clips + 2 GTA 6 parts; slots=%s", slots)
+        try:
+            viral_state = load_state(DEFAULT_STATE)
+            viral_completed = {
+                vid
+                for vid, info in viral_state["processed_videos"].items()
+                if isinstance(info, dict) and info.get("status") != "in_progress"
+            }
+            monitor_cfg = cfg.get("monitor", {})
+            viral_candidates = find_new_videos(
+                channels=cfg.get("channels", []),
+                processed_ids=viral_completed,
+                max_age_days=int(monitor_cfg.get("max_video_age_days", 7)),
+            )
+            viral_candidates.sort(
+                key=lambda v: (0 if (viral_state["processed_videos"].get(v.video_id) or {}).get("status") == "in_progress" else 1)
+            )
+            _run_queue(
+                viral_candidates,
+                cfg,
+                DEFAULT_STATE,
+                target_count=3,
+                sequential=False,
+                dry_run=args.dry_run,
+                skip_upload=args.skip_upload,
+                publish_slots=slots[:3],
+            )
+
+            series_state_path = ROOT_DIR / "state" / "series_state.json"
+            series_state = load_state(series_state_path)
+            series_completed = {
+                vid
+                for vid, info in series_state["processed_videos"].items()
+                if isinstance(info, dict) and info.get("status") != "in_progress"
+            }
+            series_candidates: list[CandidateVideo] = []
+            for pl in cfg.get("series_playlists", []):
+                pl_url = str(pl.get("url", "")).strip()
+                if pl_url:
+                    series_candidates.extend(
+                        fetch_playlist_videos(
+                            playlist_url=pl_url,
+                            creator=str(pl.get("creator", "Creator")),
+                            category=str(pl.get("category", "gaming")),
+                            processed_ids=series_completed,
+                            order=str(pl.get("order", "oldest_first")),
+                        )
+                    )
+            series_candidates.sort(
+                key=lambda v: (0 if (series_state["processed_videos"].get(v.video_id) or {}).get("status") == "in_progress" else 1)
+            )
+            # Run 2 sequential parts from the active episode (loop twice so Part 1 and Part 2 both render)
+            for idx in range(2):
+                # Re-filter completed in case Part N finished the episode
+                cur_state = load_state(series_state_path)["processed_videos"]
+                active = [
+                    v
+                    for v in series_candidates
+                    if (cur_state.get(v.video_id) or {}).get("status") != "processed"
+                ]
+                active.sort(
+                    key=lambda v: (0 if (cur_state.get(v.video_id) or {}).get("status") == "in_progress" else 1)
+                )
+                _run_queue(
+                    active,
+                    cfg,
+                    series_state_path,
+                    target_count=1,
+                    sequential=True,
+                    dry_run=args.dry_run,
+                    skip_upload=args.skip_upload,
+                    publish_slots=[slots[3 + idx]],
+                )
+        finally:
+            if TEMP_DIR.exists():
+                shutil.rmtree(TEMP_DIR, ignore_errors=True)
+        return 0
+
     state = load_state(args.state)
     processed_map = state["processed_videos"]
     completed_ids = {

@@ -1,14 +1,6 @@
 name: Auto Clipper ($0 Pipeline)
 
 on:
-  schedule:
-    # Peak India (IST) & Pakistan (PKT) Shorts hours:
-    # 03:00 UTC = 8:00 AM PKT / 8:30 AM IST
-    # 08:00 UTC = 1:00 PM PKT / 1:30 PM IST
-    # 13:00 UTC = 6:00 PM PKT / 6:30 PM IST
-    # 16:00 UTC = 9:00 PM PKT / 9:30 PM IST
-    # 18:00 UTC = 11:00 PM PKT / 11:30 PM IST
-    - cron: "0 3,8,13,16,18 * * *"
   workflow_dispatch:
     inputs:
       video_url:
