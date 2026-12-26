@@ -1,3 +1,48 @@
 {
-  "processed_videos": {}
+  "processed_videos": {
+    "Te2jnm_YGXo": {
+      "status": "in_progress",
+      "title": "🔴LIVE PUBG MOBILE 90FPS Emulator Gameloop #shorts#pubgmobile#gaminmrpakistanigaming",
+      "next_part_index": 1,
+      "total_parts": 3,
+      "rendered_files": [
+        "Te2jnm_YGXo_part1_LIVE_PUBG_MOBILE_90FPS_Emulator_Gameloop.mp4"
+      ],
+      "uploaded_ids": [
+        "wOgSuQc1CxM"
+      ],
+      "processed_at": "2026-12-26T05:26:44.464826+00:00"
+    },
+    "VJ7xQ_nojIM": {
+      "status": "skipped_too_short",
+      "duration_sec": 22.0
+    },
+    "-LHDox-68xU": {
+      "status": "in_progress",
+      "title": "🔴LIVE - CHRISTMAS SPECIAL SOLO vs SQUAD !kick !giveaway",
+      "next_part_index": 1,
+      "total_parts": 3,
+      "rendered_files": [
+        "-LHDox-68xU_part1_LIVE_-_CHRISTMAS_SPECIAL_SOLO_vs_SQUAD_k.mp4"
+      ],
+      "uploaded_ids": [
+        "vNWAswPQsKc"
+      ],
+      "processed_at": "2026-12-26T05:30:02.613254+00:00"
+    },
+    "cCi9jvU-s1o": {
+      "status": "in_progress",
+      "title": "🔴LIVE PUBG MOBILE 90FPS Emulator Gameloop #shorts#pubgmobile#gaminmrpakistanigaming",
+      "next_part_index": 1,
+      "total_parts": 3,
+      "rendered_files": [
+        "cCi9jvU-s1o_part1_LIVE_PUBG_MOBILE_90FPS_Emulator_Gameloop.mp4"
+      ],
+      "uploaded_ids": [
+        "wgtdbroJ3Ts"
+      ],
+      "processed_at": "2026-12-26T05:34:33.264103+00:00"
+    }
+  },
+  "last_daily_batch_date": "2026-12-26"
 }
