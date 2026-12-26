@@ -117,7 +117,8 @@ def generate_ass_subtitles(
     language: str | None = None,
     font_name: str = "Arial",
     font_size: int = 16,
-    max_words_per_line: int = 4,
+    max_words_per_line: int = 3,
+    margin_v: int = 280,
 ) -> bool:
     """Transcribe clip audio with faster-whisper and write styled .ass subtitles."""
     from faster_whisper import WhisperModel
@@ -171,8 +172,8 @@ def generate_ass_subtitles(
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
             "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
             "Alignment, MarginL, MarginR, MarginV, Encoding\n"
-            f"Style: Default,{font_name},{font_size * 4},&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,"
-            "-1,0,0,0,100,100,0,0,1,4,2,2,60,60,650,1\n\n"
+            f"Style: Default,{font_name},{font_size * 4},&H00FFFFFF,&H0000FFFF,&H99000000,&H99000000,"
+            f"-1,0,0,0,100,100,0,0,3,14,0,2,60,60,{margin_v},1\n\n"
             "[Events]\n"
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
         )
@@ -246,6 +247,48 @@ def detect_gaming_facecam_corner(video_path: Path) -> str | None:
     return best_corner if hits >= 2 else None
 
 
+def detect_fullscreen_face(video_path: Path) -> bool:
+    """Return True if clip is a full-screen talking-head/intro (large central face)."""
+    try:
+        import cv2
+    except Exception:
+        return False
+
+    if not hasattr(cv2, "CascadeClassifier") or not hasattr(cv2, "data"):
+        return False
+
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        return False
+
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+    if total_frames <= 0 or w <= 0:
+        cap.release()
+        return False
+
+    face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    sample_count = min(8, total_frames)
+    step = max(1, total_frames // sample_count)
+    hits = 0
+
+    for idx in range(0, total_frames, step):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            continue
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        faces = face_cascade.detectMultiScale(gray, 1.15, 5, minSize=(int(w * 0.10), int(w * 0.10)))
+        if len(faces) > 0:
+            fx, _, fw, _ = max(faces, key=lambda b: b[2] * b[3])
+            center_x = (fx + fw / 2.0) / w
+            if 0.22 <= center_x <= 0.78:
+                hits += 1
+
+    cap.release()
+    return hits >= 2
+
+
 def render_vertical_short(
     raw_clip: Path,
     output_path: Path,
@@ -259,6 +302,13 @@ def render_vertical_short(
     target_w = int(clipper_cfg.get("target_width", 1080))
     target_h = int(clipper_cfg.get("target_height", 1920))
 
+    use_gaming_split = category == "gaming" and clipper_cfg.get("gaming_layout", "split") == "split"
+    detected_corner = detect_gaming_facecam_corner(raw_clip) if use_gaming_split else None
+    is_fullscreen_talking = (
+        category == "gaming" and not detected_corner and detect_fullscreen_face(raw_clip)
+    )
+
+    caption_margin_v = 650 if (use_gaming_split and detected_corner) else 280
     ass_path = temp_dir / f"{output_path.stem}.ass"
     has_subs = False
     if captions_cfg.get("enabled", True):
@@ -270,13 +320,11 @@ def render_vertical_short(
                 language=captions_cfg.get("language"),
                 font_name=str(captions_cfg.get("font_name", "Arial")),
                 font_size=int(captions_cfg.get("font_size", 16)),
-                max_words_per_line=int(captions_cfg.get("max_words_per_line", 4)),
+                max_words_per_line=int(captions_cfg.get("max_words_per_line", 3)),
+                margin_v=caption_margin_v,
             )
         except Exception as exc:
             logger.warning("Caption generation failed, continuing without captions: %s", exc)
-
-    use_gaming_split = category == "gaming" and clipper_cfg.get("gaming_layout", "split") == "split"
-    detected_corner = detect_gaming_facecam_corner(raw_clip) if use_gaming_split else None
 
     if use_gaming_split and detected_corner:
         top_h = int(target_h * 0.64)  # 1228 px gameplay
@@ -296,7 +344,7 @@ def render_vertical_short(
             filter_steps.append("[stacked]null[vout]")
 
         vf_args = ["-filter_complex", ";".join(filter_steps), "-map", "[vout]", "-map", "0:a?"]
-    elif category == "gaming":
+    elif category == "gaming" and not is_fullscreen_talking:
         # No corner facecam detected (e.g. full-screen intro or sponsor overlay) -> crisp 16:9 + blurred 9:16 background
         logger.info("No corner facecam detected; using 16:9 + blurred background gaming layout.")
         # Blur at 1/4 resolution then upscale -> identical look, ~10x faster on CPU
