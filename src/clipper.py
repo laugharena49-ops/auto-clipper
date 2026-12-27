@@ -155,12 +155,23 @@ def generate_ass_subtitles(
                 continue
 
             for i in range(0, len(words), max_words_per_line):
-                chunk = words[i : i + max_words_per_line]
-                c_start = _format_ass_time(chunk[0].start)
-                c_end = _format_ass_time(chunk[-1].end)
-                text = " ".join(w.word.strip() for w in chunk if w.word.strip()).upper()
-                if text:
-                    dialogue_lines.append(f"Dialogue: 0,{c_start},{c_end},Default,,0,0,0,,{text}")
+                chunk = [w for w in words[i : i + max_words_per_line] if w.word.strip()]
+                if not chunk:
+                    continue
+                # Fast word-by-word active highlight (Hormozi-style, no box)
+                for active_idx, active_word in enumerate(chunk):
+                    w_start = _format_ass_time(active_word.start)
+                    next_start = chunk[active_idx + 1].start if active_idx + 1 < len(chunk) else active_word.end
+                    w_end = _format_ass_time(max(active_word.end, next_start))
+                    parts: list[str] = []
+                    for j, w in enumerate(chunk):
+                        token = w.word.strip().upper()
+                        if j == active_idx:
+                            parts.append(r"{\c&H0000FFFF&\fscx108\fscy108}" + token + r"{\c&H00FFFFFF&\fscx100\fscy100}")
+                        else:
+                            parts.append(token)
+                    line_text = " ".join(parts)
+                    dialogue_lines.append(f"Dialogue: 0,{w_start},{w_end},Default,,0,0,0,,{line_text}")
 
         if not dialogue_lines:
             return False
@@ -174,8 +185,8 @@ def generate_ass_subtitles(
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
             "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
             "Alignment, MarginL, MarginR, MarginV, Encoding\n"
-            f"Style: Default,{font_name},{font_size * 4},&H00FFFFFF,&H0000FFFF,&H99000000,&H99000000,"
-            f"-1,0,0,0,100,100,0,0,3,14,0,2,60,60,{margin_v},1\n\n"
+            f"Style: Default,{font_name},{font_size * 4},&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,"
+            f"-1,0,0,0,100,100,0,0,1,6,3,2,60,60,{margin_v},1\n\n"
             "[Events]\n"
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
         )
