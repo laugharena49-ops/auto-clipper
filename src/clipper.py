@@ -30,6 +30,8 @@ def _build_yt_dlp_cmd(
     return [
         "yt-dlp",
         "--no-playlist",
+        "--js-runtimes",
+        "node",
         "--remote-components",
         "ejs:github",
         "--extractor-args",

@@ -37,6 +37,7 @@ def _extract_yt_dlp(video_url: str) -> dict[str, Any] | None:
         "skip_download": True,
         "extract_flat": False,
         "ignore_no_formats_error": True,
+        "js_runtimes": {"node": {}},
         "remote_components": ["ejs:github"],
         "extractor_args": {
             "youtube": {"player_client": ["mweb", "tv", "web_safari", "android_vr"]},

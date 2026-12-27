@@ -2,9 +2,8 @@ name: Daily 4 AM Batch (5 Scheduled Shorts)
 
 on:
   schedule:
-    # Off-minute crons avoid GitHub's :00 congestion:
     # 17 23 * * * = 4:17 AM PKT (primary)
-    # 17 01 * * * = 6:17 AM PKT (automatic backup if 4:17 AM was skipped; skips if already ran today)
+    # 17 1 * * *  = 6:17 AM PKT (backup if 4:17 AM was missed)
     - cron: "17 23 * * *"
     - cron: "17 1 * * *"
   workflow_dispatch:
@@ -20,55 +19,23 @@ permissions:
 
 jobs:
   daily-batch:
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
+    runs-on: self-hosted
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: powershell
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: "pip"
-
-      - name: Set up Deno (JS runtime for yt-dlp)
-        uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
-
-      - name: Set up Node.js (for PO Token server)
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Start bgutil PO Token Server
+      - name: Ensure Python venv & dependencies
         run: |
-          git clone --depth 1 --single-branch https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git ~/bgutil-provider
-          cd ~/bgutil-provider/server
-          npm ci --silent
-          npx tsc
-          nohup node ~/bgutil-provider/server/build/main.js --port 4416 > /tmp/bgutil.log 2>&1 &
-          sleep 3
-
-      - name: Install FFmpeg
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg
-
-      - name: Install Python dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
-      - name: Cache Whisper models
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/huggingface
-          key: ${{ runner.os }}-whisper-${{ hashFiles('config.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-whisper-
+          if (-not (Test-Path "d:\clipper\.venv\Scripts\python.exe")) {
+            python -m venv "d:\clipper\.venv"
+            & "d:\clipper\.venv\Scripts\python.exe" -m pip install --upgrade pip
+            & "d:\clipper\.venv\Scripts\pip.exe" install -r requirements.txt
+          }
 
       - name: Run Daily Batch (3 Viral + 2 GTA 6)
         env:
@@ -76,19 +43,23 @@ jobs:
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
         run: |
-          ARGS="--daily-batch"
-          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
-            ARGS="$ARGS --dry-run"
-          fi
-          python -m src.main $ARGS
+          if (Test-Path "d:\clipper\cookies.txt") {
+            $env:YT_COOKIES_FILE = "d:\clipper\cookies.txt"
+          }
+          $argsList = @("-m", "src.main", "--daily-batch")
+          if ("${{ github.event.inputs.dry_run }}" -eq "true") {
+            $argsList += "--dry-run"
+          }
+          & "d:\clipper\.venv\Scripts\python.exe" @argsList
 
       - name: Save state files
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet state/; then
+          git diff --quiet state/
+          if ($LASTEXITCODE -ne 0) {
             git add state/
             git commit -m "chore: update daily batch state [skip ci]"
             git pull --rebase origin main
             git push
-          fi
+          }
