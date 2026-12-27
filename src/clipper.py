@@ -31,6 +31,8 @@ def download_segment(video_url: str, start_sec: float, end_sec: float, out_path:
         "--no-playlist",
         "--remote-components",
         "ejs:github",
+        "--extractor-args",
+        "youtube:player_client=mweb,tv,web",
         "--download-sections",
         section,
         "--force-keyframes-at-cuts",

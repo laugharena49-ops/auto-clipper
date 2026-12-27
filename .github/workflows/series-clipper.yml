@@ -36,6 +36,20 @@ jobs:
         with:
           deno-version: v2.x
 
+      - name: Set up Node.js (for PO Token server)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Start bgutil PO Token Server
+        run: |
+          git clone --depth 1 --single-branch https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git ~/bgutil-provider
+          cd ~/bgutil-provider/server
+          npm ci --silent
+          npx tsc
+          nohup node ~/bgutil-provider/server/build/main.js --port 4416 > /tmp/bgutil.log 2>&1 &
+          sleep 3
+
       - name: Install FFmpeg
         run: |
           sudo apt-get update -qq

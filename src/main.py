@@ -273,9 +273,16 @@ def _run_queue(
                 publish_at=slot,
             )
         except Exception as exc:
+            err_msg = str(exc)
             logger.warning("Failed to process %s (%s), trying next candidate: %s", video.video_id, video.url, exc)
+            if "confirm your age" in err_msg.lower():
+                # Skip 18+ age-restricted videos permanently when running cookie-free
+                state["processed_videos"][video.video_id] = {"status": "skipped_age_restricted", "title": video.title}
+                if not dry_run:
+                    save_state(state_path, state)
+                continue
             if failure_reasons is not None:
-                failure_reasons.append(str(exc)[:200])
+                failure_reasons.append(err_msg[:200])
             continue
 
         status = result.get("status")

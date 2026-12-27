@@ -39,6 +39,7 @@ def fetch_video_metadata(video_url: str) -> VideoMetadata | None:
         "extract_flat": False,
         "ignore_no_formats_error": True,
         "remote_components": ["ejs:github"],
+        "extractor_args": {"youtube": {"player_client": ["mweb", "tv", "web"]}},
     }
     cookies_file = os.environ.get("YT_COOKIES_FILE", "").strip()
     if cookies_file and os.path.exists(cookies_file):
