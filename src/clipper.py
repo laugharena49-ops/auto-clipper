@@ -26,9 +26,8 @@ def _build_yt_dlp_cmd(
     video_url: str,
     section: str,
     out_path: Path,
-    use_cookies: bool,
 ) -> list[str]:
-    cmd = [
+    return [
         "yt-dlp",
         "--no-playlist",
         "--remote-components",
@@ -44,13 +43,10 @@ def _build_yt_dlp_cmd(
         "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*+ba/b",
         "--merge-output-format",
         "mp4",
+        "-o",
+        str(out_path),
+        video_url,
     ]
-    if use_cookies:
-        cookies_file = os.environ.get("YT_COOKIES_FILE", "").strip()
-        if cookies_file and Path(cookies_file).exists():
-            cmd.extend(["--cookies", cookies_file])
-    cmd.extend(["-o", str(out_path), video_url])
-    return cmd
 
 
 def _download_with_pytubefix(video_url: str, start_sec: float, end_sec: float, out_path: Path) -> bool:
@@ -91,21 +87,18 @@ def _download_with_pytubefix(video_url: str, start_sec: float, end_sec: float, o
 
 
 def download_segment(video_url: str, start_sec: float, end_sec: float, out_path: Path) -> Path:
-    """Download only [start_sec, end_sec] using yt-dlp (with cookie-free PO-Token & pytubefix fallbacks)."""
+    """Download only [start_sec, end_sec] using yt-dlp (PO-Token) or pytubefix fallback."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     section = f"*{start_sec:.2f}-{end_sec:.2f}"
-    has_cookies = bool(os.environ.get("YT_COOKIES_FILE", "").strip() and Path(os.environ["YT_COOKIES_FILE"].strip()).exists())
 
     last_err: Exception | None = None
-    attempts = [True, False] if has_cookies else [False]
-    for use_cookies in attempts:
-        try:
-            _run_cmd(_build_yt_dlp_cmd(video_url, section, out_path, use_cookies), "yt-dlp segment download")
-            if out_path.exists() and out_path.stat().st_size > 10_000:
-                return out_path
-        except Exception as exc:
-            last_err = exc
-            logger.warning("yt-dlp download attempt (cookies=%s) failed: %s", use_cookies, exc)
+    try:
+        _run_cmd(_build_yt_dlp_cmd(video_url, section, out_path), "yt-dlp segment download")
+        if out_path.exists() and out_path.stat().st_size > 10_000:
+            return out_path
+    except Exception as exc:
+        last_err = exc
+        logger.warning("yt-dlp download failed: %s", exc)
 
     try:
         if _download_with_pytubefix(video_url, start_sec, end_sec, out_path):

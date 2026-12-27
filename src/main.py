@@ -324,15 +324,13 @@ def _send_run_notification(
     if not uploaded_log and cookies_expired:
         send_ntfy(
             topic,
-            "PodCutDesi: YT_COOKIES Expired!",
-            "YouTube cookies expire/age-gate ho gayi hain. Fresh cookies.txt export karke GitHub Secret YT_COOKIES update karein.",
+            "PodCutDesi: YouTube Blocked / 0 Videos!",
+            "GitHub runner IP par YouTube bot-check aaya (yt-dlp & pytubefix dono block hue). Dobara run karein ya self-hosted runner use karein.",
             priority="high",
             tags="warning,rotating_light",
         )
     elif uploaded_log:
         body = "\n".join(uploaded_log)
-        if cookies_expired:
-            body += "\n\nNote: Kuch videos par YT_COOKIES age-gate/expiry warning aayi."
         send_ntfy(
             topic,
             f"PodCutDesi: {len(uploaded_log)} Short(s) Uploaded!",

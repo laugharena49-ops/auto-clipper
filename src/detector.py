@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from dataclasses import dataclass
 from typing import Any
 
@@ -30,8 +29,8 @@ class VideoMetadata:
     chapters: list[dict[str, Any]]
 
 
-def _extract_yt_dlp(video_url: str, use_cookies: bool) -> dict[str, Any] | None:
-    """Run yt-dlp metadata extraction with optional cookies and PO-Token provider."""
+def _extract_yt_dlp(video_url: str) -> dict[str, Any] | None:
+    """Run yt-dlp metadata extraction using PO-Token provider (cookie-free)."""
     ydl_opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
@@ -44,28 +43,17 @@ def _extract_yt_dlp(video_url: str, use_cookies: bool) -> dict[str, Any] | None:
             "youtubepot-bgutilhttp": {"base_url": ["http://127.0.0.1:4416"]},
         },
     }
-    if use_cookies:
-        cookies_file = os.environ.get("YT_COOKIES_FILE", "").strip()
-        if cookies_file and os.path.exists(cookies_file):
-            ydl_opts["cookiefile"] = cookies_file
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             return ydl.extract_info(video_url, download=False)
     except Exception as exc:
-        logger.warning("yt-dlp metadata extraction failed (cookies=%s) for %s: %s", use_cookies, video_url, exc)
+        logger.warning("yt-dlp metadata extraction failed for %s: %s", video_url, exc)
         return None
 
 
 def fetch_video_metadata(video_url: str) -> VideoMetadata | None:
-    """Fetch video metadata (duration, live status, heatmap) with cookie-free & pytubefix fallbacks."""
-    has_cookies = bool(os.environ.get("YT_COOKIES_FILE", "").strip())
-    info = _extract_yt_dlp(video_url, use_cookies=True) if has_cookies else None
-
-    # If cookies failed or returned 0s duration (e.g. expired cookies), retry cookie-free via PO-Token
-    if not info or float(info.get("duration") or 0.0) <= 0:
-        info_no_cookie = _extract_yt_dlp(video_url, use_cookies=False)
-        if info_no_cookie and float(info_no_cookie.get("duration") or 0.0) > 0:
-            info = info_no_cookie
+    """Fetch video metadata (duration, live status, heatmap) via yt-dlp PO-Token or pytubefix."""
+    info = _extract_yt_dlp(video_url)
 
     if info and float(info.get("duration") or 0.0) > 0:
         live_status = str(info.get("live_status") or "")
