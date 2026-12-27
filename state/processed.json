@@ -42,6 +42,14 @@
         "wgtdbroJ3Ts"
       ],
       "processed_at": "2026-12-26T05:34:33.264103+00:00"
+    },
+    "UXXYtgNoZC4": {
+      "status": "skipped_too_short",
+      "duration_sec": 23.0
+    },
+    "n3mKzxyIs6E": {
+      "status": "skipped_too_short",
+      "duration_sec": 24.0
     }
   }
 }
