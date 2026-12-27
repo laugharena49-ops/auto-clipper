@@ -22,17 +22,21 @@ def _run_cmd(cmd: list[str], desc: str, timeout_sec: int = 300) -> None:
         raise RuntimeError(f"{desc} failed (exit {result.returncode}): {result.stderr[-800:]}")
 
 
-def download_segment(video_url: str, start_sec: float, end_sec: float, out_path: Path) -> Path:
-    """Download only the target [start_sec, end_sec] range using yt-dlp."""
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    section = f"*{start_sec:.2f}-{end_sec:.2f}"
+def _build_yt_dlp_cmd(
+    video_url: str,
+    section: str,
+    out_path: Path,
+    use_cookies: bool,
+) -> list[str]:
     cmd = [
         "yt-dlp",
         "--no-playlist",
         "--remote-components",
         "ejs:github",
         "--extractor-args",
-        "youtube:player_client=mweb,tv,web",
+        "youtube:player_client=mweb,tv,web_safari,android_vr",
+        "--extractor-args",
+        "youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416",
         "--download-sections",
         section,
         "--force-keyframes-at-cuts",
@@ -41,14 +45,75 @@ def download_segment(video_url: str, start_sec: float, end_sec: float, out_path:
         "--merge-output-format",
         "mp4",
     ]
-    cookies_file = os.environ.get("YT_COOKIES_FILE", "").strip()
-    if cookies_file and Path(cookies_file).exists():
-        cmd.extend(["--cookies", cookies_file])
+    if use_cookies:
+        cookies_file = os.environ.get("YT_COOKIES_FILE", "").strip()
+        if cookies_file and Path(cookies_file).exists():
+            cmd.extend(["--cookies", cookies_file])
     cmd.extend(["-o", str(out_path), video_url])
-    _run_cmd(cmd, "yt-dlp segment download")
-    if not out_path.exists():
-        raise FileNotFoundError(f"Expected downloaded segment at {out_path}")
-    return out_path
+    return cmd
+
+
+def _download_with_pytubefix(video_url: str, start_sec: float, end_sec: float, out_path: Path) -> bool:
+    """Fallback downloader using pytubefix + ffmpeg trim when yt-dlp fails."""
+    from pytubefix import YouTube
+
+    yt = YouTube(video_url)
+    stream = yt.streams.filter(progressive=True, file_extension="mp4").order_by("resolution").desc().first()
+    if not stream:
+        stream = yt.streams.filter(file_extension="mp4").order_by("resolution").desc().first()
+    if not stream:
+        return False
+
+    full_tmp = out_path.with_name(f"{out_path.stem}_full.mp4")
+    try:
+        stream.download(output_path=str(out_path.parent), filename=full_tmp.name)
+        duration = max(1.0, end_sec - start_sec)
+        _run_cmd(
+            [
+                "ffmpeg",
+                "-y",
+                "-ss",
+                f"{start_sec:.2f}",
+                "-i",
+                str(full_tmp),
+                "-t",
+                f"{duration:.2f}",
+                "-c",
+                "copy",
+                str(out_path),
+            ],
+            "ffmpeg pytubefix segment trim",
+        )
+        return out_path.exists() and out_path.stat().st_size > 10_000
+    finally:
+        if full_tmp.exists():
+            full_tmp.unlink(missing_ok=True)
+
+
+def download_segment(video_url: str, start_sec: float, end_sec: float, out_path: Path) -> Path:
+    """Download only [start_sec, end_sec] using yt-dlp (with cookie-free PO-Token & pytubefix fallbacks)."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    section = f"*{start_sec:.2f}-{end_sec:.2f}"
+    has_cookies = bool(os.environ.get("YT_COOKIES_FILE", "").strip() and Path(os.environ["YT_COOKIES_FILE"].strip()).exists())
+
+    last_err: Exception | None = None
+    attempts = [True, False] if has_cookies else [False]
+    for use_cookies in attempts:
+        try:
+            _run_cmd(_build_yt_dlp_cmd(video_url, section, out_path, use_cookies), "yt-dlp segment download")
+            if out_path.exists() and out_path.stat().st_size > 10_000:
+                return out_path
+        except Exception as exc:
+            last_err = exc
+            logger.warning("yt-dlp download attempt (cookies=%s) failed: %s", use_cookies, exc)
+
+    try:
+        if _download_with_pytubefix(video_url, start_sec, end_sec, out_path):
+            return out_path
+    except Exception as exc:
+        logger.warning("pytubefix fallback download failed: %s", exc)
+
+    raise RuntimeError(f"All download methods failed for {video_url}: {last_err}")
 
 
 def detect_crop_x_center(video_path: Path) -> float:

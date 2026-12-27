@@ -30,8 +30,8 @@ class VideoMetadata:
     chapters: list[dict[str, Any]]
 
 
-def fetch_video_metadata(video_url: str) -> VideoMetadata | None:
-    """Fetch video metadata (duration, live status, heatmap) without downloading."""
+def _extract_yt_dlp(video_url: str, use_cookies: bool) -> dict[str, Any] | None:
+    """Run yt-dlp metadata extraction with optional cookies and PO-Token provider."""
     ydl_opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
@@ -39,32 +39,65 @@ def fetch_video_metadata(video_url: str) -> VideoMetadata | None:
         "extract_flat": False,
         "ignore_no_formats_error": True,
         "remote_components": ["ejs:github"],
-        "extractor_args": {"youtube": {"player_client": ["mweb", "tv", "web"]}},
+        "extractor_args": {
+            "youtube": {"player_client": ["mweb", "tv", "web_safari", "android_vr"]},
+            "youtubepot-bgutilhttp": {"base_url": ["http://127.0.0.1:4416"]},
+        },
     }
-    cookies_file = os.environ.get("YT_COOKIES_FILE", "").strip()
-    if cookies_file and os.path.exists(cookies_file):
-        ydl_opts["cookiefile"] = cookies_file
+    if use_cookies:
+        cookies_file = os.environ.get("YT_COOKIES_FILE", "").strip()
+        if cookies_file and os.path.exists(cookies_file):
+            ydl_opts["cookiefile"] = cookies_file
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(video_url, download=False)
+            return ydl.extract_info(video_url, download=False)
     except Exception as exc:
-        logger.warning("yt-dlp metadata extraction failed for %s: %s", video_url, exc)
+        logger.warning("yt-dlp metadata extraction failed (cookies=%s) for %s: %s", use_cookies, video_url, exc)
         return None
 
-    if not info:
-        return None
 
-    live_status = str(info.get("live_status") or "")
-    is_live = bool(info.get("is_live", False)) or live_status in {"is_live", "is_upcoming"}
+def fetch_video_metadata(video_url: str) -> VideoMetadata | None:
+    """Fetch video metadata (duration, live status, heatmap) with cookie-free & pytubefix fallbacks."""
+    has_cookies = bool(os.environ.get("YT_COOKIES_FILE", "").strip())
+    info = _extract_yt_dlp(video_url, use_cookies=True) if has_cookies else None
 
-    return VideoMetadata(
-        video_id=str(info.get("id", "")),
-        title=str(info.get("title", "Untitled")),
-        duration_sec=float(info.get("duration") or 0.0),
-        is_live=is_live,
-        heatmap=list(info.get("heatmap") or []),
-        chapters=list(info.get("chapters") or []),
-    )
+    # If cookies failed or returned 0s duration (e.g. expired cookies), retry cookie-free via PO-Token
+    if not info or float(info.get("duration") or 0.0) <= 0:
+        info_no_cookie = _extract_yt_dlp(video_url, use_cookies=False)
+        if info_no_cookie and float(info_no_cookie.get("duration") or 0.0) > 0:
+            info = info_no_cookie
+
+    if info and float(info.get("duration") or 0.0) > 0:
+        live_status = str(info.get("live_status") or "")
+        is_live = bool(info.get("is_live", False)) or live_status in {"is_live", "is_upcoming"}
+        return VideoMetadata(
+            video_id=str(info.get("id", "")),
+            title=str(info.get("title", "Untitled")),
+            duration_sec=float(info.get("duration") or 0.0),
+            is_live=is_live,
+            heatmap=list(info.get("heatmap") or []),
+            chapters=list(info.get("chapters") or []),
+        )
+
+    # Final fallback: pytubefix
+    try:
+        from pytubefix import YouTube
+
+        yt = YouTube(video_url)
+        dur = float(yt.length or 0.0)
+        if dur > 0:
+            return VideoMetadata(
+                video_id=str(yt.video_id or ""),
+                title=str(yt.title or "Untitled"),
+                duration_sec=dur,
+                is_live=False,
+                heatmap=[],
+                chapters=[],
+            )
+    except Exception as exc:
+        logger.warning("pytubefix metadata fallback failed for %s: %s", video_url, exc)
+
+    return None
 
 
 def _clamp_window(peak_time: float, clip_duration: float, total_duration: float) -> tuple[float, float]:
